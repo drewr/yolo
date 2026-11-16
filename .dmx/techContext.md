@@ -43,6 +43,9 @@ nix build                  # the wrapped release binary: ./result/bin/yolo
   them or the check fails.
 - A new entry in the flake wrapper's `tools` is verified cheaply:
   `nix build`, then `grep <tool> result/bin/yolo` shows it on the wrapper's PATH.
+- Tests run under the leak-checking allocator: return `toOwnedSlice(allocator)`
+  from an `ArrayList`, not `out.items` (the latter is an invalid free), and free
+  any `allocPrint` result you copy into a list.
 
 ## Constraints
 

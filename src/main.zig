@@ -332,5 +332,6 @@ test {
     _ = infra;
     _ = images;
     _ = docker;
+    _ = @import("ec2.zig");
     _ = @import("golden_test.zig");
 }
