@@ -46,6 +46,10 @@ nix build                  # the wrapped release binary: ./result/bin/yolo
 - Tests run under the leak-checking allocator: return `toOwnedSlice(allocator)`
   from an `ArrayList`, not `out.items` (the latter is an invalid free), and free
   any `allocPrint` result you copy into a list.
+- A `&local_array` appended to a list inside a loop is a dangling slice once the
+  iteration ends (the slot is reused): `ctx.arena.dupe` the row instead.
+- The ECR CLI is asymmetric: `describe-repositories` takes
+  `--repository-names` (plural), `describe-images` takes `--repository-name`.
 
 ## Constraints
 

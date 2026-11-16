@@ -12,8 +12,8 @@
     "implement-next-phase"
   ],
   "skill_outputs": {
-    "implement-next-phase": "Phase 2 complete, both tasks ticked. New src/ec2.zig: header comment plus the pure section \u2014 containerTag, aml2023_ami, registryOf, imageDigest, Auth/dockerAuth (json.parse + b64decode, null on any malformed piece), ecrRegistry/ecrRepo/ecrTag, AuthEntry/dockerConfig, shellQuote, userData, EnvInput/envFile, StartInput/startScript. 9 unit tests cover envFile, shellQuote(\"a'b\"), startScript (quoted --name, token-guarded login, --env-file heredoc), registryOf/imageDigest both branches, ECR naming, dockerConfig, dockerAuth success vs null, userData. Eyeballed the generated sh script against the plan text \u2014 matches. main.zig test block imports ec2.zig so the tests run before Phase 4 wiring (Phase 4 replaces it with const ec2). Gate green: zig build test (34), zig fmt --check, ReleaseSafe. Logged a repo-wide learning about toOwnedSlice/freeing allocPrint results in tests.",
-    "commit": "Committed Phase 1 as 4fbdb3b on feature-gh-3-add-ec2-backend-running-harness-images: 'feat: extract the SSH, key and aws helpers the ec2 backend will share' (14 files, +499/-148). Light memory-bank pass: promoted the two repo-wide learnings from activeContext.md into techContext.md (zig fmt realigns infra.zig argv arrays; verify flake tools via grep result/bin/yolo) and systemPatterns.md (crane on the wrapper PATH; session.zig owns the ssh argv, keys.zig the iroh session material, infra.zig the Profile-based aws helpers), added crane to the dependency list, and logged the commit in Session Notes. Used 'Refs #3' instead of the skill's 'Closes #3' because the ticket has 4 phases left. Working tree clean, no AI attribution trailers, not pushed."
+    "implement-next-phase": "Phase 3 (ec2.zig IO boundary) implemented: ec2New steps 1-10, writeMeta, waitForSsh, ssmRun (base64 params file, 22KB guard, 2s poll, best-effort delete-command), ec2Attach, ec2Logs, ec2Ls, ec2Rm. Fixed describe-images to --repository-name, made ec2Ls rows arena-duped with id->state/type lookup and gone/- fallback, dropped waitForSsh's unused profile arg, added a test that references the IO entry points so they are analyzed before Phase 4 wires them. Gates green: zig build test, zig fmt --check src build.zig, ReleaseSafe build, nix build. Phase 3 tasks ticked in tasks.md (11/18); activeContext updated. No live AWS run yet (Phase 5).",
+    "commit": "Committed Phase 2 as 748641e: 'feat: add the ec2 backend's pure helpers for images, ECR and scripts' (6 files, +405/-11, src/ec2.zig new). Light memory-bank pass: promoted the ArrayList/allocator learning from activeContext.md into techContext.md's dev-setup notes, emptied Open Learnings, and logged the commit in Session Notes. Staged diff was one unit (new module + tests + main.zig test import + ticket bookkeeping), so no split. Tree clean, no AI attribution trailers, gate re-run green after the commit. Used 'Refs #3' again rather than the skill's 'Closes #3' (three phases remain). Not pushed."
   },
   "validator_results": [
     {
@@ -30,9 +30,9 @@
     }
   ],
   "outcome": "success",
-  "iteration_count": 1,
+  "iteration_count": 2,
   "timestamp": "2026-11-09T20:13:53.114610+00:00",
-  "updated_at": "2026-11-16T21:50:10.041783+00:00",
+  "updated_at": "2026-11-16T22:01:12.358532+00:00",
   "validation_started_at": null,
   "finish_message": null
 }
