@@ -30,6 +30,10 @@ Per `docs/aws-ec2-backend-plan.md` — the authoritative behavior spec; its `ec2
 - `src/main.zig`: wire the `ec2` arm into `Backend`, `loadBackend`, `lsBackend`, `usage`, `cmdNew`; both unknown-backend messages become `(docker, datum or ec2)`.
 - Tests and docs: pure `test` blocks in `ec2.zig` (per the plan's list); golden ssh-args tests moved to `session.splitSshArgs`; `README.md` (intro, ec2 column, running-cost and requirements sentences); `AGENTS.md` (ec2 in the module list and Structure).
 
+### dmx setup
+
+- `.dmx/config.md`: `test_command` now runs both gates inside one dev shell — `nix develop -c sh -c 'zig build test && zig fmt --check src build.zig'`. The old form ran the `zig fmt --check` half outside `nix develop`, where `zig` isn't on PATH, so the dev loop's `tests_pass` validator failed with exit 127 on an otherwise green tree. Changed by the agent after that validator failure, in its own commit, so the gate measures the code rather than the shell.
+
 ## Out of Scope
 
 - Any change under `image/` — no image change or rebuild is needed (`init.sh`'s `datum` mode already runs dropbear + dumbpipe). Image digests are not updated in this ticket.

@@ -20,7 +20,7 @@ production_branch:   main   # production — releases, hotfixes, tags
 owner:          drewr
 repo:           yolo
 github_access:  gh   # mcp (GitHub MCP server) or gh (gh CLI)
-test_command:   nix develop -c zig build test && zig fmt --check src build.zig
+test_command:   "nix develop -c sh -c 'zig build test && zig fmt --check src build.zig'"
 
 ## GitHub Issues
 
