@@ -52,6 +52,11 @@ The same image and init run on both backends:
   plugins. Whether Datum sessions get the same settings is still open.
 - `agent-providers` and `with-provider` wire providers such as TokenRouter and
   subconscious into the harnesses (`image/providers`).
+- On podman, the dotfiles' `d/bin` scripts are on PATH in the base image, and
+  `perl` is wrapped with `Modern::Perl`, `Math::Random::Secure` and `JSON::XS`.
+  The scripts' own deps (awscli2, keychain, scrot, …) are not baked in —
+  `nix shell nixpkgs#awscli2` etc. Laptop-only ones (python2 for `took`,
+  gpg-based `s3c`/`gpgg`) work there too.
 - git over SSH uses your keys through the forwarded agent. Pass
   `GIT_NAME`, `GIT_EMAIL`, `GIT_SIGNING_KEY` and `GITHUB_TOKEN` (podman) to set
   identity and signing.
@@ -77,7 +82,7 @@ nix flake update dotfiles --flake image   # follow newer dotfiles, then build
 | - | - |
 | `src/` | the Zig CLI: `main.zig` dispatch, one module per backend and concern |
 | `build.zig`, `flake.nix` | the build; the flake pins `zigutils`' Zig and wraps the binary |
-| `image/` | image flake, Dockerfiles (`Dockerfile` for Datum, `Dockerfile.local` for two-layer local images: `yolo-base:local` + a harness layer), in-image scripts (init, `ws`, `agent-providers`), pinned Datum images |
+| `image/` | image flake, Dockerfiles (`Dockerfile` for Datum, `Dockerfile.local` for two-layer local images: `yolo-base:local` + a harness layer, rootfs built on the host; `Dockerfile.local-nix` builds it in-container on macOS), in-image scripts (init, `ws`, `agent-providers`), pinned Datum images |
 | `infra/buildbox/ec2`, `infra/meta/ec2` | EC2 build box and JuiceFS metadata host (NixOS configs; `yolo infra`) |
 | `docs/` | Datum details and the shared-home benchmarks |
 

@@ -120,10 +120,23 @@
         }];
       });
 
+      # The dotfiles' d/bin scripts as a store path (the image symlinks these
+      # into /bin, so they must exist inside it).
+      dotfilesBinPkg = pkgs.runCommand "dotfiles-bin" { } ''
+        mkdir -p $out/bin
+        for f in ${dotfiles}/d/bin/*; do
+          [ -x "$f" ] || continue
+          b=$(basename "$f")
+          install -m 755 "$f" $out/bin/$b
+        done
+      '';
       # `tools` is linked into /bin ahead of busybox applets of the same name;
       # `name` lands in /etc/agent/harness. The datum images and the local base
       # are this builder; the local harness layers are mkLayer below.
-      mkRootfs = { name, tools }: let
+      # `dotfilesBin` adds the dotfiles' d/bin scripts (they need zsh, bash,
+      # sh and perl); it stays off for datum, so datum derivations are
+      # byte-identical to before.
+      mkRootfs = { name, tools, dotfilesBin ? false }: let
         closure = pkgs.closureInfo { rootPaths = tools ++ [ pkgs.cacert locales ]; };
       in pkgs.runCommand "agent-rootfs-${name}" { } ''
         R=$out
@@ -139,7 +152,18 @@
         cp ${busybox}/bin/busybox $R/bin/busybox
         for a in $(${busybox}/bin/busybox --list); do
           [ -e $R/bin/$a ] || [ -L $R/bin/$a ] || ln -s /bin/busybox $R/bin/$a
+        done${pkgs.lib.optionalString dotfilesBin ''
+
+        # The dotfiles' d/bin scripts (shell/perl/sh); the zsh config that
+        # puts them on PATH on the laptop is in /etc/agent/zsh here too.
+        # Their shebangs use /usr/bin/env, which doesn't exist here.
+        mkdir -p $R/usr/bin
+        ln -sf /bin/env $R/usr/bin/env
+        for f in ${dotfilesBinPkg}/bin/*; do
+          b=$(basename "$f")
+          [ -e $R/bin/$b ] || [ -L $R/bin/$b ] || ln -sf "$f" $R/bin/$b
         done
+        ''}
         cp ${./init.sh} $R/init
         cp ${./ws} $R/bin/ws
         cp ${./nix-zsh-env} $R/bin/nix-zsh-env   # for the dotfiles' zsh prompt
@@ -182,7 +206,13 @@
       # (`local-claude`, ...), built as FROM yolo-base:local by Dockerfile.local.
       # `local-base` is never run as a session.
       datumImages = builtins.mapAttrs (name: harness: mkRootfs { inherit name; tools = [ harness ] ++ base; }) harnesses;
-      localBase = mkRootfs { name = "local-base"; tools = sharedBase; };
+      # The dotfiles' perl scripts need these modules; perl.withPackages
+      # wraps perl with the PERL5LIB paths set so @INC finds them.
+      localPerl = pkgs.perl.withPackages (p: with p; [ ModernPerl MathRandomSecure JSONXS ]);
+      localBase = mkRootfs { name = "local-base"; tools = sharedBase ++ [
+        localPerl
+        dotfilesBinPkg
+      ]; dotfilesBin = true; };
       mkLayer = name: harness: let
         harnessClosure = pkgs.closureInfo { rootPaths = [ harness ]; };
         baseClosure = pkgs.closureInfo { rootPaths = sharedBase ++ [ pkgs.cacert locales ]; };
