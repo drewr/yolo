@@ -1,8 +1,10 @@
 //! The podman backend: long-lived local containers (podman, colima or docker)
 //! running the same per-harness image as Datum, in local mode.
 //!
-//! - Container yolo-NAME, image yolo/HARNESS:local (built on first use, or
-//!   with `yolo build HARNESS`).
+//! - Container yolo-NAME, image yolo/HARNESS:local: a local-base layer
+//!   shared by every harness (yolo-base:local, built on demand) plus the
+//!   harness's closure (image/Dockerfile.local; built on first use, or with
+//!   `yolo build HARNESS`).
 //! - HOME is $YOLO_PODMAN_HOME (~/.local/share/yolo/home), shared by every
 //!   podman session and kept across `yolo rm`. The login user takes your uid.
 //! - Provider keys: $YOLO_PROVIDERS_ENV (~/.config/yolo/providers.env;
@@ -211,15 +213,41 @@ fn readRuntime(ctx: Ctx, dir: []const u8) ?Runtime {
     return parseRuntime(text);
 }
 
-/// `yolo/HARNESS:local` from image/, with the same Dockerfile Datum uses
-/// (`podmanBuild`). Dies when the build fails.
+/// The shared lower layer of every local image (`ensureLocalBase`).
+const LOCAL_BASE_IMAGE = "yolo-base:local";
+
+/// Build the shared local base image if it's missing: the local base tools
+/// and the scaffolding, `local-base` from Dockerfile.local in BASE=scratch
+/// mode. Every local harness image is built FROM it, so the hundreds of MB
+/// of shared closure live in local storage once. A stale base (image/
+/// changed since it was built) is kept; `podman rmi yolo-base:local` forces
+/// a rebuild.
+fn ensureLocalBase(ctx: Ctx, root: []const u8, d: Podman) void {
+    if (util.quiet(ctx, &.{ d.rt.exe, "image", "inspect", LOCAL_BASE_IMAGE }) == 0) return;
+    util.errPrint("yolo: building {s}\n", .{LOCAL_BASE_IMAGE});
+    const code = util.inherit(ctx, &.{
+        d.rt.exe,                            "build",
+        "--build-arg",                       "BASE=scratch",
+        "--build-arg",                       "HARNESS=local-base",
+        "-t",                                LOCAL_BASE_IMAGE,
+        "-f",                                util.join(ctx, &.{ root, "image/Dockerfile.local" }),
+        util.join(ctx, &.{ root, "image" }),
+    });
+    if (code != 0) util.die("podman: could not build yolo-base:local");
+}
+
+/// `yolo/HARNESS:local` from image/Dockerfile.local: the harness's own
+/// closure on top of `yolo-base:local` (built first, when missing). Dies
+/// when the build fails.
 pub fn podmanBuild(ctx: Ctx, root: []const u8, d: Podman, harness: []const u8) void {
+    ensureLocalBase(ctx, root, d);
     util.errPrint("yolo: building {s}\n", .{image(ctx.arena, harness) catch harness});
     const code = util.inherit(ctx, &.{
         d.rt.exe,                            "build",
-        "--build-arg",                       std.fmt.allocPrint(ctx.arena, "HARNESS={s}", .{harness}) catch "",
+        "--build-arg",                       "BASE=yolo-base:local",
+        "--build-arg",                       std.fmt.allocPrint(ctx.arena, "HARNESS=local-{s}", .{harness}) catch "",
         "-t",                                image(ctx.arena, harness) catch "",
-        "-f",                                util.join(ctx, &.{ root, "image/Dockerfile" }),
+        "-f",                                util.join(ctx, &.{ root, "image/Dockerfile.local" }),
         util.join(ctx, &.{ root, "image" }),
     });
     if (code != 0) util.dief("podman: could not build {s}", .{image(ctx.arena, harness) catch harness});

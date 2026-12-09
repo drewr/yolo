@@ -63,6 +63,7 @@ on that class the whole image lives in RAM.
 - `yolo infra BOX ...`: the EC2 build box and the JuiceFS metadata host;
   `yolo build --backend datum` starts the build box when BuildKit doesn't
   answer, and reads its ticket over SSM when none is saved.
+- `image/Dockerfile.local` builds the local images in two layers (`yolo-base:local` for the base tools, a harness layer on top; `yolo build --backend podman` builds both). The Datum image (`image/Dockerfile`) is unchanged by this.
 - `image/init.sh` is PID 1 in every image. `YOLO_MODE=datum` (the default)
   serves SSH over iroh and mounts the shared home; `YOLO_MODE=local` sets up
   the same user and environment and idles for `podman exec`.

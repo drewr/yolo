@@ -81,7 +81,12 @@
         pi = agents.pi;
       };
       busybox = pkgs.pkgsStatic.busybox;
-      base = [ rtk ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix dropbear dumbpipe juicefs rsync ]);
+      # In every image; the datum backend also gets datumOnly (the local
+      # podman backend never runs them: init only uses dropbear/dumbpipe/
+      # juicefs in datum mode, and only `ws` uses rsync).
+      sharedBase = [ rtk ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix ]);
+      datumOnly = with pkgs; [ dropbear dumbpipe juicefs rsync ];
+      base = sharedBase ++ datumOnly;
 
       # Only the locale the dotfiles' zshenv asks for (LC_ALL=en_US.UTF-8).
       locales = pkgs.glibcLocales.override { allLocales = false; locales = [ "en_US.UTF-8/UTF-8" ]; };
@@ -115,9 +120,10 @@
         }];
       });
 
-      mkRootfs = name: harness: let
-        # Linked into /bin ahead of busybox applets of the same name.
-        tools = [ harness ] ++ base;
+      # `tools` is linked into /bin ahead of busybox applets of the same name;
+      # `name` lands in /etc/agent/harness. The datum images and the local base
+      # are this builder; the local harness layers are mkLayer below.
+      mkRootfs = { name, tools }: let
         closure = pkgs.closureInfo { rootPaths = tools ++ [ pkgs.cacert locales ]; };
       in pkgs.runCommand "agent-rootfs-${name}" { } ''
         R=$out
@@ -170,7 +176,42 @@
         chmod 0700 $R/root
         chmod 1777 $R/tmp
       '';
-    in builtins.mapAttrs mkRootfs harnesses;
+      # Datum (the Dockerfile's default): one complete rootfs per harness,
+      # exactly as before; the pinned digests stay valid. The local images are
+      # a shared base (`local-base`) plus a small harness layer per harness
+      # (`local-claude`, ...), built as FROM yolo-base:local by Dockerfile.local.
+      # `local-base` is never run as a session.
+      datumImages = builtins.mapAttrs (name: harness: mkRootfs { inherit name; tools = [ harness ] ++ base; }) harnesses;
+      localBase = mkRootfs { name = "local-base"; tools = sharedBase; };
+      mkLayer = name: harness: let
+        harnessClosure = pkgs.closureInfo { rootPaths = [ harness ]; };
+        baseClosure = pkgs.closureInfo { rootPaths = sharedBase ++ [ pkgs.cacert locales ]; };
+      in pkgs.runCommand "agent-local-${name}" { } ''
+        R=$out
+        mkdir -p $R/nix/store $R/bin $R/etc/agent
+        for p in $(comm -23 <(sort ${harnessClosure}/store-paths) <(sort ${baseClosure}/store-paths)); do
+          cp -a $p $R/nix/store/
+        done
+        for b in ${harness}/bin/*; do
+          case "$(basename $b)" in .*) continue;; esac
+          ln -sf $b $R/bin/$(basename $b)
+        done
+        # nix load-db wants whole records (path, narHash, narSize, blank,
+        # refCount, refs...), so dedup whole records by store path, not lines.
+        cat ${baseClosure}/registration ${harnessClosure}/registration | awk '
+          state == 0 && /^\/nix\/store\// { path = $0; rec = $0 "\n"; state = 1; next }
+          state == 1 { rec = rec $0 "\n"; state = 2; next }
+          state == 2 { rec = rec $0 "\n"; state = 3; next }
+          state == 3 { rec = rec $0 "\n"; state = 4; next }
+          state == 4 { rec = rec $0 "\n"; refs = $0 + 0; state = 5; seen = 0; if (refs == 0) { emit(); state = 0 } next }
+          state == 5 { rec = rec $0 "\n"; seen++; if (seen >= refs) { emit(); state = 0 } next }
+          function emit() { if (!(path in done)) { done[path] = 1; printf "%s", rec } }
+        ' > $R/etc/agent/nix-registration
+        echo ${name} > $R/etc/agent/harness
+      '';
+      localLayers = builtins.mapAttrs (name: harness: mkLayer name harness) harnesses;
+      localImages = builtins.listToAttrs (map (n: { name = "local-${n}"; value = localLayers.${n}; }) (builtins.attrNames harnesses));
+    in datumImages // { local-base = localBase; } // localImages;
   in {
     packages = nixpkgs.lib.genAttrs systems perSystem;
     # For `yolo sync-pins`: the locked dotfiles source.

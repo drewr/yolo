@@ -1,0 +1,25 @@
+# The local (podman) image, in two layers. `image/Dockerfile` (the datum
+# image) is unchanged; the two files must set the same ENTRYPOINT and stages.
+#
+# Base (BASE=scratch): packages path:/src#local-base — the local base tools
+# and the scaffolding, shared by every local harness image. yolo builds this
+# as `yolo-base:local` and keeps it as long as the context's COPY cache hits.
+#
+# Harness (BASE=yolo-base:local): packages path:/src#HARNESS (build yolo
+# passes local-HARNESSNAME) — only the harness's closure paths the base
+# lacks, plus a nix registration merged with the base's, over the base image.
+# (BASE is a global arg: FROM can only use args declared before the first
+# FROM.)
+ARG BASE=scratch
+FROM docker.io/nixos/nix:2.35.3@sha256:ff480dbb23511aa1c10710aa068ceea5b93fed9bfce5f5379f3a6b07282cbc7b AS build
+ARG HARNESS=local-base
+COPY . /src
+RUN nix --extra-experimental-features 'nix-command flakes' --option sandbox false \
+      --option extra-substituters https://cache.numtide.com \
+      --option extra-trusted-public-keys 'niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=' \
+      build --out-link /result "path:/src#${HARNESS}" \
+ && cp -a /result/. /rootfs
+
+FROM ${BASE}
+COPY --from=build /rootfs/ /
+ENTRYPOINT ["/bin/sh", "/init"]

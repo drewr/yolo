@@ -31,7 +31,7 @@ the session authorizes.
 | Workspaces | `-v HOST:CONTAINER` at `new` | `ws clone/open/save/close` (repos in RAM, saved to the shared home) |
 | Provider keys | `~/.config/yolo/providers.env` (KEY=value, 0600) | the Datum Secret `agent-providers` |
 | SSH agent | relayed while attached; or an injected key (`SSH_PRIVATE_KEY_FILE`, needed for podman on macOS) | forwarded while attached |
-| Images | `yolo/HARNESS:local`, built locally on first use | built on the EC2 build box, pinned in `image/images` (`image/images-general-purpose` for general-purpose) |
+| Images | `yolo/HARNESS:local`, built locally on first use on top of `yolo-base:local` | built on the EC2 build box, pinned in `image/images` (`image/images-general-purpose` for general-purpose) |
 
 Choose the default backend with `YOLO_BACKEND=datum` (otherwise `podman`).
 Podman is the runtime, with colima or docker detected as fallbacks. An
@@ -77,7 +77,7 @@ nix flake update dotfiles --flake image   # follow newer dotfiles, then build
 | - | - |
 | `src/` | the Zig CLI: `main.zig` dispatch, one module per backend and concern |
 | `build.zig`, `flake.nix` | the build; the flake pins `zigutils`' Zig and wraps the binary |
-| `image/` | image flake, Dockerfile, in-image scripts (init, `ws`, `agent-providers`), pinned Datum images |
+| `image/` | image flake, Dockerfiles (`Dockerfile` for Datum, `Dockerfile.local` for two-layer local images: `yolo-base:local` + a harness layer), in-image scripts (init, `ws`, `agent-providers`), pinned Datum images |
 | `infra/buildbox/ec2`, `infra/meta/ec2` | EC2 build box and JuiceFS metadata host (NixOS configs; `yolo infra`) |
 | `docs/` | Datum details and the shared-home benchmarks |
 
