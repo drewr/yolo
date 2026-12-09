@@ -1,11 +1,12 @@
 {
-  # yolo session images: one image per harness from the dotfiles (claude-code,
-  # gemini-cli, codex, opencode, pi), each with the same login environment.
+  # yolo session images: one image per harness (claude-code, gemini-cli, codex,
+  # opencode, pi), each with the same login environment.
   # The datum backend runs the x86_64-linux images on Datum Compute, reached by
   # SSH over iroh; the podman backend runs the host's architecture
   # (x86_64-linux or aarch64-linux). Providers beyond each harness's native
-  # ones come from ./providers via agent-providers. llm-agents and nixpkgs
-  # follow the dotfiles' pins (`yolo sync-pins`, run by `yolo build`).
+  # ones come from ./providers via agent-providers. With YOLO_DOTFILES set,
+  # llm-agents and nixpkgs follow the dotfiles' pins (`yolo sync-pins`, run by
+  # `yolo build`).
   #
   # Every tool ships as its full nix closure at the original /nix/store paths:
   # no patchelf (it can corrupt Bun executables), and wrapBuddy's hardcoded
@@ -17,23 +18,38 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
-    # Same rev as the dotfiles (`yolo sync-pins`), but on llm-agents' own nixpkgs
-    # rather than following ours as the dotfiles do: the harness versions are
-    # the same, and only these builds are in cache.numtide.com.
+    # Same rev as the dotfiles when there are any (`yolo sync-pins`), but on
+    # llm-agents' own nixpkgs rather than following ours as the dotfiles do: the
+    # harness versions are the same, and only these builds are in
+    # cache.numtide.com.
     llm-agents.url = "github:numtide/llm-agents.nix";
-    # The dotfiles: their zsh config goes into every image, and sync-pins reads
-    # their flake.lock so llm-agents and nixpkgs match a laptop with them.
-    dotfiles = { url = "github:drewr/dotfiles"; flake = false; };
+    # Your dotfiles: their zsh config goes into every image, and sync-pins reads
+    # their flake.lock so llm-agents and nixpkgs match a laptop with them. The
+    # default is this repository, which has no zsh config, so the images get
+    # none; yolo overrides it with $YOLO_DOTFILES (--override-input dotfiles
+    # github:OWNER/dotfiles). Not a relative path: Lix can't fetch those.
+    dotfiles = { url = "github:drewr/yolo"; flake = false; };
+    # The yolo CLI, for the jump image, which launches sandboxes itself. Pinned
+    # in flake.lock; bump it (`nix flake update yolo`) when the CLI changes.
+    yolo.url = "github:drewr/yolo/feature-jump-box";
+    # The credential broker (yolo-broker, yolo-broker-proxy) and the tokenizer
+    # it runs beside. Not a relative path: Lix can't fetch those. Follows our
+    # nixpkgs so the images carry one glibc.
+    broker = {
+      url = "github:drewr/yolo/feature-jump-box?dir=broker";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, llm-agents, dotfiles }:
+  outputs = { self, nixpkgs, llm-agents, dotfiles, yolo, broker }:
   let
     # x86_64-linux for Datum Compute and Intel hosts; aarch64-linux for the
     # podman backend on Apple Silicon (podman machine / Docker Desktop VMs).
     systems = [ "x86_64-linux" "aarch64-linux" ];
 
     # The login user (SSH lands here, not root), whose HOME is the shared home.
-    user = { name = "drewr"; uid = 1000; };
+    # A placeholder: init renames it at boot to $YOLO_USER (yolo passes it in).
+    user = { name = "agent"; uid = 1000; };
 
     perSystem = system: let
       pkgs = nixpkgs.legacyPackages.${system};
@@ -64,6 +80,53 @@
         buildInputs = [ pkgs.stdenv.cc.cc.lib ];
         installPhase = "install -Dm755 rtk $out/bin/rtk";
       };
+      # datumctl, for the jump image: the upstream release binary (a static Go
+      # executable, so no patchelf). Not in nixpkgs.
+      datumctlSrc = {
+        x86_64-linux = {
+          asset = "datumctl_Linux_x86_64.tar.gz";
+          hash = "sha256-gUHR7pi8Cj8X6StYCG6CurI7jXkMPsUqaO8GG6mhmYI=";
+        };
+        aarch64-linux = {
+          asset = "datumctl_Linux_arm64.tar.gz";
+          hash = "sha256-EmwpTsWxcQvEwZxorZxpwjx+cxRA2TNG4RWpSqjMxtE=";
+        };
+      }.${system};
+      datumctl = pkgs.stdenv.mkDerivation {
+        pname = "datumctl";
+        version = "0.24.0";
+        src = pkgs.fetchurl {
+          url = "https://github.com/datum-cloud/datumctl/releases/download/v0.24.0/${datumctlSrc.asset}";
+          inherit (datumctlSrc) hash;
+        };
+        sourceRoot = ".";
+        installPhase = "install -Dm755 datumctl $out/bin/datumctl";
+      };
+      # The compute plugin for datumctl, for `yolo logs` on the jump box (it runs
+      # `datumctl compute logs`). The same kind of release binary as datumctl: a
+      # static Go executable, so no patchelf. datumctl blocks a plugin it didn't
+      # install until it is trusted; jump's datum_login runs `datumctl plugin trust
+      # compute` after logging in.
+      datumctlComputeSrc = {
+        x86_64-linux = {
+          asset = "datumctl-compute_Linux_x86_64.tar.gz";
+          hash = "sha256-oGtD66mUyngC51t7T/6d081Elz7Of8CniRXgfei0LEA=";
+        };
+        aarch64-linux = {
+          asset = "datumctl-compute_Linux_arm64.tar.gz";
+          hash = "sha256-kYeCxNBYkAkU2mWc8oC1ChyL1PwPYDHRH3BOVo94RL4=";
+        };
+      }.${system};
+      datumctl-compute = pkgs.stdenv.mkDerivation {
+        pname = "datumctl-compute";
+        version = "0.16.3";
+        src = pkgs.fetchurl {
+          url = "https://github.com/datum-cloud/compute/releases/download/v0.16.3/${datumctlComputeSrc.asset}";
+          inherit (datumctlComputeSrc) hash;
+        };
+        sourceRoot = ".";
+        installPhase = "install -Dm755 datumctl-compute $out/bin/datumctl-compute";
+      };
       agents = llm-agents.packages.${system};
       # The same harnesses the dotfiles install (d/.config/home-manager/flake.nix),
       # from the same pinned llm-agents rev; opencode2 is also exposed as opencode.
@@ -81,16 +144,54 @@
         pi = agents.pi;
       };
       busybox = pkgs.pkgsStatic.busybox;
-      # In every image; the datum backend also gets datumOnly (the local
-      # podman backend never runs them: init only uses dropbear/dumbpipe/
-      # juicefs in datum mode, and only `ws` uses rsync).
+      # dumbpipe with nix/dumbpipe-keep-listening.patch: a failed incoming
+      # connection no longer ends listen-tcp and listen-unix (and every tunnel
+      # on them). Drop it once upstream has the same.
+      dumbpipe = pkgs.dumbpipe.overrideAttrs (o: {
+        patches = (o.patches or []) ++ [ ./nix/dumbpipe-keep-listening.patch ];
+      });
+      # The broker and tokenizer for the images, built without their check
+      # phases: the broker's suite (integration tests included) runs in
+      # broker/'s own `nix build`, and every image build would otherwise repeat
+      # it. Dropping TOKENIZER_BIN/TOKENIZER_TEST_BIN also keeps the test
+      # tokenizer out of the closure.
+      yoloBroker = broker.packages.${system}.yolo-broker.overrideAttrs (_: {
+        doCheck = false;
+        TOKENIZER_BIN = "";
+        TOKENIZER_TEST_BIN = "";
+      });
+      tokenizer = broker.packages.${system}.tokenizer.overrideAttrs (_: { doCheck = false; });
+      # Every harness image: the login tools, and yolo-broker-proxy, which
+      # init starts for a sandbox with a broker (yolo-broker rides along).
+      # Keep this set (and its order) stable: the pinned Datum images in
+      # image/images were built from exactly these store paths.
+      base = [ rtk yoloBroker dumbpipe ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix dropbear juicefs rsync tmux ]);
+      # The local podman backend never runs the datum-only tools (init only
+      # uses dropbear/dumbpipe/juicefs/the broker in datum mode, only `ws`
+      # uses rsync, and tmux is for the jump boxes), so the local base is
+      # just the shared tools.
       sharedBase = [ rtk ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix ]);
-      datumOnly = with pkgs; [ dropbear dumbpipe juicefs rsync ];
-      base = sharedBase ++ datumOnly;
+      # The jump box: no agent harness, nix, juicefs or rtk. It holds keys in one
+      # persistent ssh-agent that `jump setup` starts; a client logs in without
+      # forwarding its agent, and logins, tmux and held connections all use that
+      # agent. It reads its Config over HTTPS through `yolo cfg`, and runs yolo
+      # and datumctl to launch Datum sandboxes. ssh-keyscan comes with openssh;
+      # su, mount, tar and gzip are busybox applets, linked into /bin by mkRootfs.
+      # The jump image's helper (`jump setup`, `jump login`), in that image only.
+      jumpScript = pkgs.runCommand "jump" { } ''
+        mkdir -p $out/bin
+        cp ${./jump} $out/bin/jump
+        chmod 0555 $out/bin/jump
+      '';
+      # The jump image also runs the broker and its tokenizer (on 127.0.0.1:8080).
+      jumpTools = [ yolo.packages.${system}.yolo datumctl datumctl-compute jumpScript yoloBroker tokenizer ]
+        ++ [ dumbpipe ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils curl jq dropbear tmux ]);
 
       # Only the locale the dotfiles' zshenv asks for (LC_ALL=en_US.UTF-8).
       locales = pkgs.glibcLocales.override { allLocales = false; locales = [ "en_US.UTF-8/UTF-8" ]; };
-      # The dotfiles' zsh config (zshrc, zshenv, zprofile, zsh.d).
+      # The dotfiles' zsh config (zshrc, zshenv, zprofile, zsh.d), when there
+      # are dotfiles with one.
+      hasZsh = builtins.all (f: builtins.pathExists "${dotfiles}/${f}") [ "zshrc" "zshenv" "zprofile" "zsh.d" ];
       dotfilesZsh = pkgs.runCommand "dotfiles-zsh" { } ''
         mkdir -p $out
         cp ${dotfiles}/zshrc ${dotfiles}/zshenv ${dotfiles}/zprofile $out/
@@ -107,7 +208,7 @@
         experimental-features = nix-command flakes
         build-users-group =
         sandbox = false
-        trusted-users = root ${user.name}
+        trusted-users = root @${user.name}
         flake-registry =
         substituters = https://cache.nixos.org
         trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
@@ -134,8 +235,7 @@
       # `name` lands in /etc/agent/harness. The datum images and the local base
       # are this builder; the local harness layers are mkLayer below.
       # `dotfilesBin` adds the dotfiles' d/bin scripts (they need zsh, bash,
-      # sh and perl); it stays off for datum, so datum derivations are
-      # byte-identical to before.
+      # sh and perl); it stays off for datum.
       mkRootfs = { name, tools, dotfilesBin ? false }: let
         closure = pkgs.closureInfo { rootPaths = tools ++ [ pkgs.cacert locales ]; };
       in pkgs.runCommand "agent-rootfs-${name}" { } ''
@@ -181,7 +281,7 @@
         cp ${nixRegistry} $R/etc/nix/registry.json
         # Static parts of the login environment; init adds the session's.
         echo 'export LOCALE_ARCHIVE=${locales}/lib/locale/locale-archive' > $R/etc/agent/env.static
-        cp -r ${dotfilesZsh} $R/etc/agent/zsh
+        ${pkgs.lib.optionalString hasZsh "cp -r ${dotfilesZsh} $R/etc/agent/zsh"}
         # Claude settings that seed a local (podman backend) home; see init.sh.
         cp -r ${./claude} $R/etc/agent/claude
         # zsh and bash login shells load the session environment (/etc/agent/env).
@@ -241,7 +341,8 @@
       '';
       localLayers = builtins.mapAttrs (name: harness: mkLayer name harness) harnesses;
       localImages = builtins.listToAttrs (map (n: { name = "local-${n}"; value = localLayers.${n}; }) (builtins.attrNames harnesses));
-    in datumImages // { local-base = localBase; } // localImages;
+    in datumImages // { local-base = localBase; } // localImages
+       // { jump = mkRootfs { name = "jump"; tools = jumpTools; }; };
   in {
     packages = nixpkgs.lib.genAttrs systems perSystem;
     # For `yolo sync-pins`: the locked dotfiles source.

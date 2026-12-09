@@ -2,8 +2,9 @@
 # yolo new NAME --backend datum --agent HARNESS.
 # Rebuild on the EC2 build box with: yolo build HARNESS --backend datum
 # (rewrites that harness's line).
-claude    ghcr.io/drewr/agent-claude@sha256:a415dd44231b6732d318b000d2215e7774368aaddb114111f6451f69d0f64876
-pi        ghcr.io/drewr/agent-pi@sha256:60a1ebf5a15ca91ddf85184a5df2c59d958e14951625d8f98fab717acebadead
-opencode  ghcr.io/drewr/agent-opencode@sha256:6cd674346b745201f81e4f4e7f812ec7befee7e90af3858596219cd52e34109b
-codex     ghcr.io/drewr/agent-codex@sha256:dd8ad2fa966ce69c38f05f651114b1309bbbda5368e190199ad967c2d09f200c
-gemini    ghcr.io/drewr/agent-gemini@sha256:7e26ee82c4f1d99fddcdf6a6d2e7877a991fcf7f639ac23b8c6e52f92b3bac35
+codex     ghcr.io/drewr/agent-codex@sha256:4c4ac1a05c01a29e17f9c4cb119ab409036a2720a6de10e596fd3fe87d7fca88
+claude    ghcr.io/drewr/agent-claude@sha256:45d5f37543b3c98ba8e0903b326f22a7b9c3cc61a863db3b274bdc54dd8f3e50
+gemini    ghcr.io/drewr/agent-gemini@sha256:c4a35e26c982a462dce695cd28b984d633a7f7ad672ffff95b2dc837f3d67887
+opencode  ghcr.io/drewr/agent-opencode@sha256:08e6feea1cb82bff6645b39bc1e2209a616b9bb360ff245f870d6702addad78c
+pi        ghcr.io/drewr/agent-pi@sha256:9d91ab6db2e79cb731266519b8da440e277de2b6f881b099b81b06d10fa61bc7
+jump      ghcr.io/drewr/agent-jump@sha256:b6f5cd878e574d027aff8ccdf6280ff8b32b4f469ba5506f52ab0fc438996c38

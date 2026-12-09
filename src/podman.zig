@@ -14,9 +14,11 @@
 //!   connects the container to your current $SSH_AUTH_SOCK
 //!   (YOLO_FORWARD_AGENT=0 turns it off). Podman and colima on macOS can't
 //!   share sockets with the VM (VirtioFS), so there, or whenever
-//!   SSH_PRIVATE_KEY_FILE (a key path) or SSH_PRIVATE_KEY (base64 key) is set,
+//!   YOLO_SSH_PRIVATE_KEY_FILE (a key path) or YOLO_SSH_PRIVATE_KEY (base64 key)
+//!   is set,
 //!   the key is mounted read-only instead and loaded into an agent inside the
-//!   session. It must have no passphrase.
+//!   session. It must have no passphrase. (Without the YOLO_ prefix, the old
+//!   names still work.)
 //! - ~/.ssh/allowed_signers, if present, is copied in for git signature checks.
 
 const std = @import("std");
@@ -134,7 +136,7 @@ pub fn config(ctx: Ctx, runtime: Runtime) Podman {
         .home = ctx.opt("PODMAN_HOME", home_default),
         .providers_env = ctx.opt("PROVIDERS_ENV", util.join(ctx, &.{ config_home, "yolo/providers.env" })),
         .forward_agent = mem.eql(u8, ctx.opt("FORWARD_AGENT", "1"), "1"),
-        .user = ctx.opt("USER", "drewr"),
+        .user = util.loginUser(ctx),
     };
 }
 
@@ -332,6 +334,7 @@ pub fn podmanNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Podman, name: 
     // The session exists from here on, so `yolo ls` shows it while the image
     // builds; `state` says what it's doing, until it's ready.
     const dir = session.create(ctx, name, "podman", harness);
+    session.recordUser(ctx, dir, d.user);
     writeRuntime(ctx, dir, runtime);
     util.errPrint("yolo: runtime {s}\n", .{runtime.exe});
     const img = image(ctx.arena, harness) catch "";
@@ -345,8 +348,8 @@ pub fn podmanNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Podman, name: 
 
     // SSH: relay the host agent at attach, or inject a key (see above).
     var key_mount: std.ArrayList([]const u8) = .empty;
-    const key_b64 = ctx.envNonEmpty("SSH_PRIVATE_KEY");
-    const key_file = ctx.envNonEmpty("SSH_PRIVATE_KEY_FILE");
+    const key_b64 = ctx.optLegacy("SSH_PRIVATE_KEY", "SSH_PRIVATE_KEY");
+    const key_file = ctx.optLegacy("SSH_PRIVATE_KEY_FILE", "SSH_PRIVATE_KEY_FILE");
     if (key_b64) |b64| {
         const stripped = blk: {
             var b: std.ArrayList(u8) = .empty;
@@ -364,7 +367,7 @@ pub fn podmanNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Podman, name: 
         const real = util.realPath(ctx, f) orelse util.dief("podman: can't resolve {s}", .{f});
         appendSlice(&key_mount, ctx, &.{ "-v", std.fmt.allocPrint(ctx.arena, "{s}:/run/yolo-key/id:ro", .{real}) catch "" });
     } else if (noSocketRelay(d)) {
-        util.errPrint("yolo: {s} (a VM on macOS) can't relay the SSH agent; set SSH_PRIVATE_KEY_FILE for SSH in the session\n", .{std.fs.path.basename(d.rt.exe)});
+        util.errPrint("yolo: {s} (a VM on macOS) can't relay the SSH agent; set YOLO_SSH_PRIVATE_KEY_FILE for SSH in the session\n", .{std.fs.path.basename(d.rt.exe)});
     }
     if (key_mount.items.len != 0) util.writeFileOrDie(ctx, util.join(ctx, &.{ dir, "ssh_key_mode" }), "");
 
@@ -382,7 +385,7 @@ pub fn podmanNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Podman, name: 
     var env: std.ArrayList([]const u8) = .empty;
     const uid = std.fmt.allocPrint(ctx.arena, "HOST_UID={d}", .{util.uid()}) catch "";
     const gid = std.fmt.allocPrint(ctx.arena, "HOST_GID={d}", .{util.gid()}) catch "";
-    appendSlice(&env, ctx, &.{ "-e", "YOLO_MODE=local", "-e", std.fmt.allocPrint(ctx.arena, "SESSION_NAME={s}", .{name}) catch "", "-e", uid, "-e", gid });
+    appendSlice(&env, ctx, &.{ "-e", "YOLO_MODE=local", "-e", std.fmt.allocPrint(ctx.arena, "YOLO_USER={s}", .{d.user}) catch "", "-e", std.fmt.allocPrint(ctx.arena, "SESSION_NAME={s}", .{name}) catch "", "-e", uid, "-e", gid });
     for ([_][]const u8{ "GIT_NAME", "GIT_EMAIL", "GIT_SIGNING_KEY", "GITHUB_TOKEN" }) |v| {
         if (ctx.envNonEmpty(v) != null) appendSlice(&env, ctx, &.{ "-e", v });
     }
@@ -431,8 +434,10 @@ pub fn podmanNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Podman, name: 
     return 0;
 }
 
-pub fn podmanAttach(ctx: Ctx, d: Podman, name: []const u8, args: []const []const u8) u8 {
+pub fn podmanAttach(ctx: Ctx, d0: Podman, name: []const u8, args: []const []const u8) u8 {
     const dir = session.dir(ctx, name);
+    var d = d0;
+    d.user = session.user(ctx, dir, d0.user);
     const tty = util.terminals(ctx);
     const key_mode = util.fileExists(ctx, util.join(ctx, &.{ dir, "ssh_key_mode" }));
     const host_sock = ctx.envNonEmpty("SSH_AUTH_SOCK");

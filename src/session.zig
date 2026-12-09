@@ -6,7 +6,7 @@ const std = @import("std");
 const util = @import("util.zig");
 const Ctx = util.Ctx;
 
-pub const harnesses = [_][]const u8{ "claude", "gemini", "codex", "opencode", "pi" };
+pub const harnesses = [_][]const u8{ "claude", "gemini", "codex", "opencode", "pi", "jump" };
 
 pub const classes = [_][]const u8{ "unikernel", "general-purpose" };
 
@@ -35,7 +35,7 @@ pub fn validName(name: []const u8) bool {
 }
 
 pub fn checkHarness(h: []const u8) void {
-    if (!isHarness(h)) util.dief("unknown harness '{s}' (have: claude gemini codex opencode pi)", .{h});
+    if (!isHarness(h)) util.dief("unknown harness '{s}' (have: claude gemini codex opencode pi jump)", .{h});
 }
 
 pub fn isHarness(h: []const u8) bool {
@@ -58,6 +58,13 @@ pub fn sessionOfWorkload(w: []const u8) ?[]const u8 {
         if (std.mem.startsWith(u8, w, p) and w.len > p.len) return w[p.len..];
     }
     return null;
+}
+
+/// The login user recorded in a session's `user` file, else `fallback` (sessions
+/// made before the record).
+pub fn userFromFile(contents: ?[]const u8, fallback: []const u8) []const u8 {
+    const t = util.trim(contents orelse return fallback);
+    return if (t.len == 0) fallback else t;
 }
 
 /// The session's workload (and Secret) name for NAME, before a record exists.
@@ -168,9 +175,32 @@ pub fn migrateAgentSandboxState(ctx: Ctx) void {
 
 /// The Datum login a session belongs to, so syncing under another login
 /// leaves it alone (`recordDatumSession`).
-pub fn recordDatumSession(ctx: Ctx, d: []const u8) void {
-    const login = ctx.envNonEmpty("DATUM_SESSION") orelse return;
+pub fn recordDatumSession(ctx: Ctx, d: []const u8, session_id: ?[]const u8) void {
+    const login = session_id orelse return;
     util.writeFileOrDie(ctx, util.join(ctx, &.{ d, "datum_session" }), std.fmt.allocPrint(ctx.arena, "{s}\n", .{login}) catch "");
+}
+
+/// The Datum project a session was made in, so later datumctl calls for it
+/// use that project (`recordDatumProject`). No file for an unknown project.
+pub fn recordDatumProject(ctx: Ctx, d: []const u8, project: ?[]const u8) void {
+    const p = project orelse return;
+    util.writeFileOrDie(ctx, util.join(ctx, &.{ d, "datum_project" }), std.fmt.allocPrint(ctx.arena, "{s}\n", .{p}) catch "");
+}
+
+/// The login user of the session in directory `d`; `fallback` (YOLO_USER, the
+/// local user) for sessions without a `user` file.
+pub fn user(ctx: Ctx, d: []const u8, fallback: []const u8) []const u8 {
+    return userFromFile(util.readFileMaybe(ctx, util.join(ctx, &.{ d, "user" })), fallback);
+}
+
+/// Record the session's login user.
+pub fn recordUser(ctx: Ctx, d: []const u8, login: []const u8) void {
+    util.writeFileOrDie(ctx, util.join(ctx, &.{ d, "user" }), std.fmt.allocPrint(ctx.arena, "{s}\n", .{login}) catch "");
+}
+
+/// The harness a session was made with (its `harness` file); "" when unknown.
+pub fn harnessOf(ctx: Ctx, d: []const u8) []const u8 {
+    return util.readMeta(ctx, util.join(ctx, &.{ d, "harness" }), "");
 }
 
 /// The session's workload (and Secret) name, as recorded in its local state;
@@ -211,4 +241,10 @@ test "sessionOfWorkload strips yolo- and agent-, and nothing else" {
     try testing.expect(sessionOfWorkload("agent-") == null);
     try testing.expect(sessionOfWorkload("other-pi") == null);
     try testing.expect(sessionOfWorkload("") == null);
+}
+
+test "userFromFile prefers the recorded user" {
+    try testing.expectEqualStrings("someone", userFromFile("someone\n", "local"));
+    try testing.expectEqualStrings("local", userFromFile(null, "local"));
+    try testing.expectEqualStrings("local", userFromFile("  \n", "local"));
 }

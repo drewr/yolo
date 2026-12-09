@@ -22,6 +22,11 @@ const podman = @import("podman.zig");
 const datum = @import("datum.zig");
 const infra = @import("infra.zig");
 const images = @import("images.zig");
+const jump = @import("jump.zig");
+const config = @import("config.zig");
+const jwt = @import("jwt.zig");
+const datumapi = @import("datumapi.zig");
+const brokerreg = @import("brokerreg.zig");
 
 const Ctx = util.Ctx;
 
@@ -102,7 +107,7 @@ pub const usage =
     \\
     \\  yolo new NAME [--backend podman|datum] [--agent HARNESS] [backend options]
     \\                                    create a session and wait until it's ready
-    \\  yolo attach NAME [args...]        shell as drewr, or run a command (alias: ssh)
+    \\  yolo attach NAME [args...]        shell as the session user, or run a command (alias: ssh)
     \\  yolo ls [--full]                  list sessions (--full: whole image references)
     \\  yolo logs NAME [args...]          session logs
     \\  yolo rm NAME                      save workspaces, then delete the session
@@ -114,15 +119,25 @@ pub const usage =
     \\  yolo infra buildbox|meta CMD      the EC2 build box and the shared home's metadata host:
     \\                                    launch [REV] | ticket | ipv6 | start | stop | status | terminate,
     \\                                    and for the build box, tunnel [PORT]
+    \\  yolo jump BOX connect [--accept-new] [USER@]HOST[:PORT]
+    \\                                    from jump box BOX, hold ssh -A to HOST (a host or one
+    \\                                    of your sessions), reconnecting; attach to it
+    \\  yolo cfg get|put|rm|list [--secret] [KEY]
+    \\                                    read, write (value on stdin), remove or list the entries
+    \\                                    of the Config at $YOLO_CONFIG_URL; get exits 3 when the
+    \\                                    entry is missing
     \\
     \\The backend defaults to $YOLO_BACKEND, else podman; after `new`, each session
     \\remembers its own. Backend options for `new`:
     \\  podman  -v HOST:CONTAINER[:ro]    bind-mount a directory (repeatable)
     \\  datum   --key PUBKEY_FILE         authorize this key instead of the agent's
     \\          --no-home                 private, ephemeral HOME, not the shared home
+    \\          --home                    the shared home (default, except for jump)
     \\          --class unikernel|general-purpose
     \\                                    runtime class (default $YOLO_CLASS, else unikernel)
-    \\Session state lives in $YOLO_STATE (~/.local/state/yolo/sessions).
+    \\Session state lives in $YOLO_STATE (~/.local/state/yolo/sessions). Settings come
+    \\from the environment, else ~/.config/yolo/yolo.conf (KEY=VALUE lines); see the
+    \\README's Configuration section.
     \\
 ;
 
@@ -140,12 +155,15 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
 
     var env = try std.process.Environ.createMap(init.environ, arena);
     const args = try init.args.toSlice(arena);
-    return run(.{
+    const ctx: Ctx = .{
         .io = io,
         .gpa = arena,
         .arena = arena,
         .env = &env,
-    }, args);
+    };
+    // yolo.conf goes below the environment and above the built-in defaults.
+    util.loadConf(ctx);
+    return run(ctx, args);
 }
 
 pub fn run(ctx: Ctx, args: []const [:0]const u8) u8 {
@@ -170,6 +188,8 @@ pub fn run(ctx: Ctx, args: []const [:0]const u8) u8 {
     if (rest.len > 0 and std.mem.eql(u8, first, "build")) return cmdBuild(ctx, root, rest[1..]);
     if (rest.len == 1 and std.mem.eql(u8, first, "sync-pins")) return images.syncPins(ctx, root);
     if (rest.len > 0 and std.mem.eql(u8, first, "infra")) return infra.cmd(ctx, root, rest[1..]);
+    if (rest.len > 0 and std.mem.eql(u8, first, "jump")) return jump.cmd(ctx, root, rest[1..]);
+    if (rest.len > 0 and std.mem.eql(u8, first, "cfg")) return config.cmd(ctx, rest[1..]);
     if (rest.len == 1 and is_version) {
         util.say(std.fmt.allocPrint(ctx.arena, "{s}", .{versionLine(ctx, root)}) catch "");
         return 0;
@@ -349,5 +369,10 @@ test {
     _ = infra;
     _ = images;
     _ = podman;
-    _ = @import("golden_test.zig");
+    _ = jump;
+    _ = config;
+    _ = jwt;
+    _ = datumapi;
+    _ = brokerreg;
+    _ = @import("compat_test.zig");
 }

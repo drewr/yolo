@@ -3,7 +3,7 @@
 #
 #   datum (default): configures loopback, installs the session's SSH keys,
 #     mounts the shared home, then supervises dropbear (loopback only) and
-#     dumbpipe (iroh endpoint). Logins land as the user in /etc/agent/user.
+#     dumbpipe (iroh endpoint). Logins land as the login user (see YOLO_USER).
 #   local (podman backend): sets up the same user, environment, nix and home,
 #     then idles; `podman exec` attaches. HOME is a host directory bind-mounted
 #     at /home/agent, and the user takes the host's uid (HOST_UID/HOST_GID) so
@@ -11,6 +11,11 @@
 #     GIT_SIGNING_KEY set git identity and signing, and the claude settings in
 #     /etc/agent/claude seed a home that has none. A private key mounted at
 #     /run/yolo-key/id is loaded into an agent at /run/yolo-ssh/agent.sock.
+#
+# The `jump` image (harness jump; datum mode) is a long-lived jump box: no nix,
+# shared home or provider config. Every login runs `jump login` (a forced command
+# on each authorized key), and `jump setup` starts the one in-memory ssh-agent that
+# logins, tmux and held connections all use. Clients don't forward their agent.
 #
 # Environment (datum), from the per-session Secret written by yolo:
 #   IROH_SECRET          iroh endpoint secret key; the client derives the ticket
@@ -22,6 +27,12 @@
 #                        OAuth logins (claude /login, codex login, ...) persist
 #                        in the shared home instead.
 #   SESSION_NAME         hostname
+#   YOLO_USER            the login user's name (both modes). The image's user is a
+#                        placeholder, renamed to this at boot; it must be a portable
+#                        username and not root, or the placeholder stays.
+#   YOLO_BROKER_ID       the credential broker's endpoint id (not jump harness). With
+#   YOLO_BROKER_CA       the broker CA (PEM, base64) and YOLO_PROXY_SECRET_KEY (the
+#   YOLO_PROXY_SECRET_KEY proxy's own key, hex), see broker_setup. Never written out.
 # Shared home (optional; all from the shared Secret agent-home):
 #   META_TICKET          dumbpipe ticket for the JuiceFS metadata Redis
 #   META_URL             redis://:<password>@127.0.0.1:6379/1, through that tunnel
@@ -30,15 +41,41 @@
 # Programs run by absolute path: Unikraft's execve does no PATH search (H14).
 export PATH=/bin
 export HOME=/root
+# The broker's proxy key and CA are kept in unexported shell variables and removed
+# from the environment here, before any child starts, so no child inherits them.
+# broker_setup hands the key to the proxy alone.
+BROKER_KEY=${YOLO_PROXY_SECRET_KEY:-}
+BROKER_CA=${YOLO_BROKER_CA:-}
+unset YOLO_PROXY_SECRET_KEY YOLO_BROKER_CA
 log() { echo "[agent] $*"; }
 MODE=${YOLO_MODE:-datum}
+JUMP=0
+[ "$(cat /etc/agent/harness 2>/dev/null)" = jump ] && JUMP=1
 
 # Nix normalizes permissions in store outputs, so the image's modes for /tmp
 # and /root don't survive; set them here.
 chmod 1777 /tmp
 chmod 0700 /root
 
-U=$(cat /etc/agent/user 2>/dev/null || echo drewr)
+# The image's login user is a placeholder (/etc/agent/user), so no name is baked
+# into the image; rename it, and its group, to $YOLO_USER. nix.conf trusts the
+# user through its group (@NAME).
+U=$(cat /etc/agent/user 2>/dev/null || echo agent)
+valid_user() {
+  case $1 in ''|root|[!a-z_]*|*[!a-z0-9_-]*) return 1 ;; esac
+  [ ${#1} -le 32 ]
+}
+if [ -n "${YOLO_USER:-}" ] && [ "$YOLO_USER" != "$U" ]; then
+  if valid_user "$YOLO_USER"; then
+    sed -i "s/^$U:x:\([0-9]*:[0-9]*\):$U:/$YOLO_USER:x:\1:$YOLO_USER:/" /etc/passwd
+    sed -i "s/^$U:/$YOLO_USER:/" /etc/group
+    sed -i "s/@$U\$/@$YOLO_USER/" /etc/nix/nix.conf
+    echo "$YOLO_USER" > /etc/agent/user
+    U=$YOLO_USER
+  else
+    log "YOLO_USER '$YOLO_USER' is not a portable user name; the login user stays $U"
+  fi
+fi
 # local: the user takes the host user's uid and gid, so the bind-mounted home
 # keeps host ownership.
 if [ "$MODE" = local ] && [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
@@ -46,20 +83,73 @@ if [ "$MODE" = local ] && [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
   sed -i "s/^$U:x:$old_uid:$old_uid:/$U:x:$HOST_UID:$HOST_GID:/" /etc/passwd
   sed -i "s/^$U:x:$old_uid:/$U:x:$HOST_GID:/" /etc/group
 fi
+# jump: plain bash. The dotfiles' zsh config re-picks SSH_AUTH_SOCK at every
+# shell start, which fights the persistent agent that owns it here.
+[ $JUMP = 1 ] && sed -i "/^$U:/s|:/bin/zsh\$|:/bin/bash|" /etc/passwd
 UID_=$(/bin/id -u "$U")
 GID_=$(/bin/id -g "$U")
 as_user() { /bin/su "$U" -s /bin/sh -c "$1"; }
 
+# The credential broker (datum, not jump): a loopback CONNECT proxy, run as its own
+# user (yolo-proxy, so the login user cannot read its environment), which sends
+# allowed hosts to the broker on the jump box (broker/README.md). Sets BROKER=1
+# once the proxy's supervisor runs. The key comes from BROKER_KEY (captured at the
+# top) and reaches the proxy's environment only: no file, the env file or a log
+# line. env -i gives the proxy nothing else. A CA that is missing or doesn't
+# decode skips the setup, and TLS stays as it was.
+BROKER=0
+broker_setup() {
+  [ "$JUMP" = 0 ] && [ -n "${YOLO_BROKER_ID:-}" ] && [ -n "$BROKER_KEY" ] || return 0
+  sys=/etc/ssl/certs/ca-certificates.crt
+  bundle=/etc/agent/ca-bundle.pem
+  ca=/etc/agent/broker-ca.pem
+  if ! printf '%s' "$BROKER_CA" | /bin/base64 -d > "$ca" 2>/dev/null \
+     || ! /bin/grep -q 'BEGIN CERTIFICATE' "$ca"; then
+    rm -f "$ca"
+    log "broker: YOLO_BROKER_CA is not a base64 PEM certificate; no proxy"
+    return 0
+  fi
+  if [ ! -r "$sys" ] || ! { /bin/cat "$sys"; printf '\n'; /bin/cat "$ca"; } > "$bundle"; then
+    rm -f "$ca" "$bundle"
+    log "broker: cannot write the CA bundle; no proxy"
+    return 0
+  fi
+  chmod 0644 "$ca" "$bundle"
+  # The proxy's own user: no home, no login shell.
+  /bin/grep -q '^yolo-proxy:' /etc/group || echo 'yolo-proxy:x:992:' >> /etc/group
+  /bin/grep -q '^yolo-proxy:' /etc/passwd \
+    || echo 'yolo-proxy:x:992:992:yolo-proxy:/nonexistent:/bin/false' >> /etc/passwd
+  (
+    # Only these four reach the proxy. The key goes through the environment,
+    # never a command line: /proc/PID/cmdline is world-readable.
+    id=$YOLO_BROKER_ID
+    for name in $(/bin/env | /bin/sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+      unset "$name" 2>/dev/null
+    done
+    # shellcheck disable=SC2030  # meant for this subshell only
+    export PATH=/bin HOME=/nonexistent YOLO_BROKER_ID="$id" YOLO_PROXY_SECRET_KEY="$BROKER_KEY"
+    while :; do
+      # shellcheck disable=SC2016  # $YOLO_BROKER_ID expands in the proxy's shell
+      /bin/su yolo-proxy -s /bin/sh -c 'exec /bin/yolo-broker-proxy run --broker "$YOLO_BROKER_ID"'
+      log "broker proxy exited rc=$?; restarting"
+      sleep 2
+    done
+  ) &
+  BROKER=1
+  # shellcheck disable=SC2031  # the subshell's export is meant to stay there
+  log "broker: proxy for $YOLO_BROKER_ID on 127.0.0.1:3128"
+}
+
 # nix: register the store paths shipped in the image (the store database lives
 # on the RAM overlay and starts empty), then run the daemon the user talks to.
-if [ -s /etc/agent/nix-registration ] && [ ! -e /nix/var/nix/db/db.sqlite ]; then
+if [ $JUMP = 0 ] && [ -s /etc/agent/nix-registration ] && [ ! -e /nix/var/nix/db/db.sqlite ]; then
   if /bin/nix-store --load-db < /etc/agent/nix-registration 2>/tmp/nix-load-db.log; then
     log "nix: registered $(grep -c '^/nix/store/' /etc/agent/nix-registration) store paths"
   else
     log "nix: load-db FAILED: $(tail -2 /tmp/nix-load-db.log | tr '\n' ' ')"
   fi
 fi
-/bin/nix-daemon > /tmp/nix-daemon.log 2>&1 &
+[ $JUMP = 0 ] && /bin/nix-daemon > /tmp/nix-daemon.log 2>&1 &
 
 # Unprivileged ICMP, so iputils ping works for the login user.
 # (Read-only under the podman backend, which already allows it in containers.)
@@ -72,10 +162,16 @@ if [ "$MODE" = datum ]; then
   /bin/ip -6 addr add ::1/128 dev lo
   [ -n "$SESSION_NAME" ] && /bin/hostname "$SESSION_NAME"
 
+  # The broker proxy binds loopback, so it starts after lo is up.
+  broker_setup
+
   # SSH keys: dropbear -D reads authorized_keys from /etc/agent/ssh for every
   # user, so the session's keys stay out of the shared home.
   mkdir -p /etc/agent/ssh /etc/dropbear
   echo "$AUTHORIZED_KEYS_B64" | /bin/base64 -d > /etc/agent/ssh/authorized_keys
+  # jump: every key logs in through `jump login` (the persistent agent, then tmux
+  # or the client's command). Comments and blanks stay.
+  [ $JUMP = 1 ] && sed -i '/^[[:space:]]*\(#\|$\)/!s|^|command="/bin/jump login" |' /etc/agent/ssh/authorized_keys
   chmod 0644 /etc/agent/ssh/authorized_keys
   umask 077
   echo "$SSH_HOST_KEY_B64" | /bin/base64 -d > /run/host_key
@@ -94,7 +190,7 @@ if [ -n "$META_TICKET" ] && [ -n "$META_URL" ]; then
     while :; do
       # Without IROH_SECRET: that key belongs to the SSH listener, and two
       # endpoints with one key knock each other off the relay.
-      /bin/env -u IROH_SECRET /bin/dumbpipe connect-tcp --addr 127.0.0.1:6379 "$META_TICKET" 2>&1 \
+      /bin/env -u IROH_SECRET -u YOLO_DATUM_CREDENTIALS_JSON /bin/dumbpipe connect-tcp --addr 127.0.0.1:6379 "$META_TICKET" 2>&1 \
         | /bin/grep -v -e 'endpoint[a-z0-9]\{20\}'
       log "meta tunnel exited; restarting"
       sleep 2
@@ -108,7 +204,7 @@ if [ -n "$META_TICKET" ] && [ -n "$META_URL" ]; then
   # Dual-stack S3: some locations (staging us-east-1) have no IPv4 egress at
   # all, and JuiceFS rewrites the bucket URL to the IPv4-only endpoint.
   # shellcheck disable=SC2086  # JFS_MOUNT_OPTS is a list of options
-  if AWS_USE_DUALSTACK_ENDPOINT=true /bin/juicefs mount --background --cache-dir /tmp/jfs-cache --cache-size 256 \
+  if /bin/env -u YOLO_DATUM_CREDENTIALS_JSON AWS_USE_DUALSTACK_ENDPOINT=true /bin/juicefs mount --background --cache-dir /tmp/jfs-cache --cache-size 256 \
        --buffer-size 128 --log /tmp/juicefs.log $JFS_MOUNT_OPTS "$META_URL" /mnt/agent-fs; then
     mkdir -p /mnt/agent-fs/home/work
     # Files written before the login user existed belong to root; hand them over once.
@@ -136,6 +232,11 @@ mkdir -p /work && chown "$UID_:$GID_" /work
 
 # dropbear does not pass the container environment to sessions, so login
 # shells load it from /etc/agent/env (via /etc/zshenv and /etc/profile).
+# Writes `export NAME='value'`: the value is single-quoted, with any single quote
+# inside it escaped.
+env_export() {
+  printf "export %s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+}
 {
   echo 'export PATH=/bin'
   echo 'export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt'
@@ -150,13 +251,32 @@ mkdir -p /work && chown "$UID_:$GID_" /work
   for k in $PROVIDER_KEYS; do
     case $k in ''|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac   # names reach eval
     eval "v=\${$k:-}"
-    # Single-quote the value; escape any single quotes inside it.
     # shellcheck disable=SC2154  # v is set by the eval above
-    [ -n "$v" ] && printf "export %s='%s'\n" "$k" "$(printf '%s' "$v" | sed "s/'/'\\\\''/g")"
+    [ -n "$v" ] && env_export "$k" "$v"
   done
+  # The box's bootstrap locators and generation (jump; harmlessly unset elsewhere).
+  # YOLO_DATUM_CREDENTIALS_JSON never goes here: `jump setup` writes it to a file.
+  [ -n "${YOLO_CONFIG_URL:-}" ] && env_export YOLO_CONFIG_URL "$YOLO_CONFIG_URL"
+  [ -n "${YOLO_BOX:-}" ] && env_export YOLO_BOX "$YOLO_BOX"
+  [ -n "${YOLO_GENERATION:-}" ] && env_export YOLO_GENERATION "$YOLO_GENERATION"
+  # The broker proxy and CA trust (broker_setup). Later lines win, so these
+  # override SSL_CERT_FILE above. The proxy key is never written here.
+  if [ "$BROKER" = 1 ]; then
+    env_export HTTPS_PROXY http://127.0.0.1:3128
+    env_export https_proxy http://127.0.0.1:3128
+    env_export SSL_CERT_FILE /etc/agent/ca-bundle.pem
+    env_export REQUESTS_CA_BUNDLE /etc/agent/ca-bundle.pem
+    env_export CURL_CA_BUNDLE /etc/agent/ca-bundle.pem
+    env_export GIT_SSL_CAINFO /etc/agent/ca-bundle.pem
+    env_export NODE_EXTRA_CA_CERTS /etc/agent/broker-ca.pem
+  fi
 } > /etc/agent/env
 chown "root:$GID_" /etc/agent/env && chmod 0640 /etc/agent/env
 unset AUTHORIZED_KEYS_B64 SSH_HOST_KEY_B64
+[ $JUMP = 1 ] && U=$U UID_=$UID_ GID_=$GID_ /bin/sh /bin/jump setup
+# jump setup has read the credentials; nothing started after this (dropbear,
+# dumbpipe, ws) inherits them. The early children above are run with -u.
+unset YOLO_DATUM_CREDENTIALS_JSON
 for k in $PROVIDER_KEYS; do case $k in ''|[0-9]*|*[!A-Za-z0-9_]*) ;; *) unset "$k" ;; esac; done
 
 # ws open/clone print the RAM path of the workspace; land the shell there.
@@ -180,10 +300,11 @@ export YOLO_MODE="$MODE"
 # shellcheck disable=SC2016  # runs in the user's shell
 as_user '
   cd "$HOME" || exit 0
-  if [ -d /etc/agent/zsh ]; then
+  if [ -d /etc/agent/zsh ] && [ "$(cat /etc/agent/harness)" != jump ]; then
     for f in zshrc zshenv zprofile; do [ -e ".$f" ] || [ -L ".$f" ] || ln -s "/etc/agent/zsh/$f" ".$f"; done
     [ -e .zsh.d ] || [ -L .zsh.d ] || ln -s /etc/agent/zsh/zsh.d .zsh.d
   fi
+  [ -e .zshrc ] || [ -L .zshrc ] || : > .zshrc   # no dotfiles: skip zsh-newuser-install
   mkdir -p go
   if [ "$(cat /etc/agent/harness)" = claude ]; then
     mkdir -p .claude
@@ -231,7 +352,7 @@ fi
 
 # opencode and pi provider config for the registry providers whose key is set
 # (needs the keys and the network, so it runs in the background).
-as_user '. /etc/agent/env && /bin/agent-providers sync' >/dev/null 2>&1 &
+[ $JUMP = 0 ] && as_user '. /etc/agent/env && /bin/agent-providers sync' >/dev/null 2>&1 &
 # Repos live in RAM under /work and persist to ~/work via ws (agent/ws).
 [ $SHARED = 1 ] && as_user 'exec /bin/ws autosave' &
 
