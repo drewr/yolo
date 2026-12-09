@@ -63,11 +63,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1793030288,
-        "narHash": "sha256-qTjnUzEfIMDOi7bI9LRSXGiYQ/eLYzPqCC0bLqbgBzo=",
+        "lastModified": 1796829371,
+        "narHash": "sha256-3i1OOugsBVzOcGL6+XoJPlw3xk8A8D8w78jQVzzIQ80=",
         "owner": "drewr",
         "repo": "zigutils",
-        "rev": "12640068a9338b38d4775d37d3bf59b2c2a70d35",
+        "rev": "afcf69bce7b9c05157dc848f80ffafa7a0e28dd8",
         "type": "github"
       },
       "original": {
