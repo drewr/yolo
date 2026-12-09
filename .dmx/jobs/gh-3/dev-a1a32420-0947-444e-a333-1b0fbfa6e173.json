@@ -2,18 +2,19 @@
   "loop_name": "dev",
   "job_id": "gh-3",
   "task_id": "a1a32420-0947-444e-a333-1b0fbfa6e173",
-  "status": "running",
-  "current_skill_index": 1,
+  "status": "paused",
+  "current_skill_index": 2,
   "skills": [
     "implement-next-phase",
     "commit"
   ],
   "skills_completed": [
-    "implement-next-phase"
+    "implement-next-phase",
+    "commit"
   ],
   "skill_outputs": {
     "implement-next-phase": "Phase 3 (ec2.zig IO boundary) implemented: ec2New steps 1-10, writeMeta, waitForSsh, ssmRun (base64 params file, 22KB guard, 2s poll, best-effort delete-command), ec2Attach, ec2Logs, ec2Ls, ec2Rm. Fixed describe-images to --repository-name, made ec2Ls rows arena-duped with id->state/type lookup and gone/- fallback, dropped waitForSsh's unused profile arg, added a test that references the IO entry points so they are analyzed before Phase 4 wires them. Gates green: zig build test, zig fmt --check src build.zig, ReleaseSafe build, nix build. Phase 3 tasks ticked in tasks.md (11/18); activeContext updated. No live AWS run yet (Phase 5).",
-    "commit": "Committed Phase 2 as 748641e: 'feat: add the ec2 backend's pure helpers for images, ECR and scripts' (6 files, +405/-11, src/ec2.zig new). Light memory-bank pass: promoted the ArrayList/allocator learning from activeContext.md into techContext.md's dev-setup notes, emptied Open Learnings, and logged the commit in Session Notes. Staged diff was one unit (new module + tests + main.zig test import + ticket bookkeeping), so no split. Tree clean, no AI attribution trailers, gate re-run green after the commit. Used 'Refs #3' again rather than the skill's 'Closes #3' (three phases remain). Not pushed."
+    "commit": "Committed Phase 3 as 28851dc: 'feat: run an ec2 session through ECR, SSM and SSH over iroh' (5 files, +562/-9, src/ec2.zig the bulk). Light memory-bank pass: promoted the dangling-loop-slice (`&local_array` in a loop) and the ECR `--repository-names` vs `--repository-name` gotchas from activeContext.md into techContext.md, and logged the commit in Session Notes. Staged diff was one unit (the IO boundary + ticket bookkeeping), so no split. Tree clean, no AI attribution trailers, gate re-run green after the commit. Used 'Refs #3' again rather than the skill's 'Closes #3' (two phases remain). Not pushed."
   },
   "validator_results": [
     {
@@ -32,7 +33,7 @@
   "outcome": "success",
   "iteration_count": 2,
   "timestamp": "2026-11-09T20:13:53.114610+00:00",
-  "updated_at": "2026-11-16T22:01:12.358532+00:00",
+  "updated_at": "2026-11-16T22:01:41.612077+00:00",
   "validation_started_at": null,
   "finish_message": null
 }
