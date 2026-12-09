@@ -2,7 +2,7 @@
   # yolo session images: one image per harness from the dotfiles (claude-code,
   # gemini-cli, codex, opencode, pi), each with the same login environment.
   # The datum backend runs the x86_64-linux images on Datum Compute, reached by
-  # SSH over iroh; the docker backend runs the host's architecture
+  # SSH over iroh; the podman backend runs the host's architecture
   # (x86_64-linux or aarch64-linux). Providers beyond each harness's native
   # ones come from ./providers via agent-providers. llm-agents and nixpkgs
   # follow the dotfiles' pins (`yolo sync-pins`, run by `yolo build`).
@@ -12,7 +12,7 @@
   # loader and glibc paths resolve as built. One image per harness
   # (packages.<system>.<harness>; the Dockerfile's HARNESS build arg):
   #   yolo build claude --backend datum     # on the EC2 build box
-  #   yolo build claude                     # local docker image
+  #   yolo build claude                     # local podman image
   description = "yolo session images, one per harness";
 
   inputs = {
@@ -29,7 +29,7 @@
   outputs = { self, nixpkgs, llm-agents, dotfiles }:
   let
     # x86_64-linux for Datum Compute and Intel hosts; aarch64-linux for the
-    # docker backend on Apple Silicon (podman machine / Docker Desktop VMs).
+    # podman backend on Apple Silicon (podman machine / Docker Desktop VMs).
     systems = [ "x86_64-linux" "aarch64-linux" ];
 
     # The login user (SSH lands here, not root), whose HOME is the shared home.
@@ -152,7 +152,7 @@
         # Static parts of the login environment; init adds the session's.
         echo 'export LOCALE_ARCHIVE=${locales}/lib/locale/locale-archive' > $R/etc/agent/env.static
         cp -r ${dotfilesZsh} $R/etc/agent/zsh
-        # Claude settings that seed a local (docker backend) home; see init.sh.
+        # Claude settings that seed a local (podman backend) home; see init.sh.
         cp -r ${./claude} $R/etc/agent/claude
         # zsh and bash login shells load the session environment (/etc/agent/env).
         echo '[ -r /etc/agent/env ] && . /etc/agent/env' > $R/etc/zshenv

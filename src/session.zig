@@ -127,6 +127,23 @@ pub fn sessionBackend(ctx: Ctx, name: []const u8) []const u8 {
     util.dief("no session {s} (yolo ls)", .{name});
 }
 
+/// The docker backend is the podman backend now; sessions recorded with
+/// `docker` are rewritten to `podman` (`migrateDockerBackend`). Skipped when
+/// YOLO_STATE is overridden.
+pub fn migrateDockerBackend(ctx: Ctx) void {
+    const st = state(ctx);
+    if (!std.mem.eql(u8, st, defaultState(ctx))) return;
+    if (!util.dirExists(ctx, st)) return;
+    var moved: usize = 0;
+    for (util.listDir(ctx, st)) |n| {
+        const p = util.join(ctx, &.{ st, n, "backend" });
+        if (!std.mem.eql(u8, util.readMeta(ctx, p, ""), "docker")) continue;
+        util.writeFileOrDie(ctx, p, "podman\n");
+        moved += 1;
+    }
+    if (moved > 0) util.warn("renamed the backend of {d} session(s) from docker to podman", .{moved});
+}
+
 /// Sessions created by agent-sandbox (Datum only) move here once; the old
 /// directory becomes a symlink to the new one. Skipped when YOLO_STATE is
 /// overridden.

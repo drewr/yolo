@@ -4,8 +4,8 @@
 #   datum (default): configures loopback, installs the session's SSH keys,
 #     mounts the shared home, then supervises dropbear (loopback only) and
 #     dumbpipe (iroh endpoint). Logins land as the user in /etc/agent/user.
-#   local (docker backend): sets up the same user, environment, nix and home,
-#     then idles; `docker exec` attaches. HOME is a host directory bind-mounted
+#   local (podman backend): sets up the same user, environment, nix and home,
+#     then idles; `podman exec` attaches. HOME is a host directory bind-mounted
 #     at /home/agent, and the user takes the host's uid (HOST_UID/HOST_GID) so
 #     files there keep the host user's ownership. GIT_NAME, GIT_EMAIL and
 #     GIT_SIGNING_KEY set git identity and signing, and the claude settings in
@@ -62,7 +62,7 @@ fi
 /bin/nix-daemon > /tmp/nix-daemon.log 2>&1 &
 
 # Unprivileged ICMP, so iputils ping works for the login user.
-# (Read-only under docker, which already allows it in containers.)
+# (Read-only under the podman backend, which already allows it in containers.)
 (echo "0 2147483647" > /proc/sys/net/ipv4/ping_group_range) 2>/dev/null
 
 if [ "$MODE" = datum ]; then
@@ -240,7 +240,7 @@ log "harness: $(cat /etc/agent/harness 2>/dev/null); login user: $U"
 log "mode: $MODE; providers: ${PROVIDER_KEYS:-none}"
 
 if [ "$MODE" = local ]; then
-  # Nothing to serve: `docker exec` attaches. Idle until stopped.
+  # Nothing to serve: `podman exec` attaches. Idle until stopped.
   trap 'log stopped; exit 0' TERM INT
   log "ready"
   while :; do sleep 3600 & wait $!; done

@@ -1,10 +1,10 @@
-//! The docker backend: long-lived local containers (podman, colima or docker)
+//! The podman backend: long-lived local containers (podman, colima or docker)
 //! running the same per-harness image as Datum, in local mode.
 //!
 //! - Container yolo-NAME, image yolo/HARNESS:local (built on first use, or
 //!   with `yolo build HARNESS`).
-//! - HOME is $YOLO_DOCKER_HOME (~/.local/share/yolo/home), shared by every
-//!   docker session and kept across `yolo rm`. The login user takes your uid.
+//! - HOME is $YOLO_PODMAN_HOME (~/.local/share/yolo/home), shared by every
+//!   podman session and kept across `yolo rm`. The login user takes your uid.
 //! - Provider keys: $YOLO_PROVIDERS_ENV (~/.config/yolo/providers.env;
 //!   KEY=value lines, keep it 0600), if it exists.
 //! - Git: GIT_NAME, GIT_EMAIL, GIT_SIGNING_KEY and GITHUB_TOKEN are passed in.
@@ -79,20 +79,20 @@ pub fn parseRuntime(text: []const u8) ?Runtime {
     };
 }
 
-/// `-v HOST:CONTAINER[:ro]` with HOST made absolute (`dockerNew`'s parser);
+/// `-v HOST:CONTAINER[:ro]` with HOST made absolute (`podmanNew`'s parser);
 /// the host path must exist. Dies on anything else.
 pub fn volumeSpec(ctx: Ctx, spec: []const u8) []const u8 {
     const colon = mem.indexOfScalar(u8, spec, ':') orelse
-        util.dief("docker: {s} is not HOST:CONTAINER", .{spec});
+        util.dief("podman: {s} is not HOST:CONTAINER", .{spec});
     const host = spec[0..colon];
-    if (!util.exists(ctx, host)) util.dief("docker: {s} does not exist", .{host});
-    const real = util.realPath(ctx, host) orelse util.dief("docker: can't resolve {s}", .{host});
+    if (!util.exists(ctx, host)) util.dief("podman: {s} does not exist", .{host});
+    const real = util.realPath(ctx, host) orelse util.dief("podman: can't resolve {s}", .{host});
     return std.fmt.allocPrint(ctx.arena, "{s}{s}", .{ real, spec[colon..] }) catch util.die("out of memory");
 }
 
 /// Whether the agent relay can work: podman machines and colima on macOS
 /// share host files over VirtioFS, which can't carry Unix sockets.
-pub fn noSocketRelay(d: Docker) bool {
+pub fn noSocketRelay(d: Podman) bool {
     return d.rt.vm;
 }
 
@@ -108,7 +108,7 @@ pub fn attachCommand(allocator: mem.Allocator, args: []const []const u8) ![]cons
 // Settings
 // ---------------------------------------------------------------------------
 
-pub const Docker = struct {
+pub const Podman = struct {
     rt: Runtime,
     home: []const u8,
     providers_env: []const u8,
@@ -117,8 +117,8 @@ pub const Docker = struct {
 };
 
 /// Settings around a runtime, which also takes effect: its docker context
-/// (`dockerConfig`).
-pub fn config(ctx: Ctx, runtime: Runtime) Docker {
+/// (`config`).
+pub fn config(ctx: Ctx, runtime: Runtime) Podman {
     if (runtime.context) |c| ctx.setEnv("DOCKER_CONTEXT", c);
     const home = util.homeDir(ctx);
     const data_home = ctx.envNonEmpty("XDG_DATA_HOME") orelse util.join(ctx, &.{ home, ".local/share" });
@@ -129,7 +129,7 @@ pub fn config(ctx: Ctx, runtime: Runtime) Docker {
         util.join(ctx, &.{ data_home, "yolo/home" });
     return .{
         .rt = runtime,
-        .home = ctx.opt("DOCKER_HOME", home_default),
+        .home = ctx.opt("PODMAN_HOME", home_default),
         .providers_env = ctx.opt("PROVIDERS_ENV", util.join(ctx, &.{ config_home, "yolo/providers.env" })),
         .forward_agent = mem.eql(u8, ctx.opt("FORWARD_AGENT", "1"), "1"),
         .user = ctx.opt("USER", "drewr"),
@@ -154,7 +154,7 @@ pub fn containerRuntimeMaybe(ctx: Ctx) ?Runtime {
 
 pub fn containerRuntime(ctx: Ctx) Runtime {
     return containerRuntimeMaybe(ctx) orelse
-        util.die("docker: no podman, colima or docker found (podman and colima must be running)");
+        util.die("podman: no podman, colima or docker found (podman and colima must be running)");
 }
 
 fn podmanRuntime(ctx: Ctx) ?Runtime {
@@ -194,8 +194,8 @@ fn findOrNix(ctx: Ctx, pkg: []const u8, exe: []const u8) ?[]const u8 {
 }
 
 /// Sessions keep the runtime they were made with; failing that (older
-/// sessions), the one found now (`sessionDocker`).
-fn sessionDocker(ctx: Ctx, name: []const u8) Docker {
+/// sessions), the one found now (`sessionPodman`).
+fn sessionPodman(ctx: Ctx, name: []const u8) Podman {
     const dir = session.dir(ctx, name);
     if (readRuntime(ctx, dir)) |r| return config(ctx, r);
     return config(ctx, containerRuntime(ctx));
@@ -212,8 +212,8 @@ fn readRuntime(ctx: Ctx, dir: []const u8) ?Runtime {
 }
 
 /// `yolo/HARNESS:local` from image/, with the same Dockerfile Datum uses
-/// (`dockerBuild`). Dies when the build fails.
-pub fn dockerBuild(ctx: Ctx, root: []const u8, d: Docker, harness: []const u8) void {
+/// (`podmanBuild`). Dies when the build fails.
+pub fn podmanBuild(ctx: Ctx, root: []const u8, d: Podman, harness: []const u8) void {
     util.errPrint("yolo: building {s}\n", .{image(ctx.arena, harness) catch harness});
     const code = util.inherit(ctx, &.{
         d.rt.exe,                            "build",
@@ -222,21 +222,21 @@ pub fn dockerBuild(ctx: Ctx, root: []const u8, d: Docker, harness: []const u8) v
         "-f",                                util.join(ctx, &.{ root, "image/Dockerfile" }),
         util.join(ctx, &.{ root, "image" }),
     });
-    if (code != 0) util.dief("docker: could not build {s}", .{image(ctx.arena, harness) catch harness});
+    if (code != 0) util.dief("podman: could not build {s}", .{image(ctx.arena, harness) catch harness});
 }
 
-/// `yolo build HARNESS... --backend docker`: one image per harness.
+/// `yolo build HARNESS... --backend podman`: one image per harness.
 pub fn buildAll(ctx: Ctx, root: []const u8, harnesses: []const []const u8) u8 {
     const d = config(ctx, containerRuntime(ctx));
-    for (harnesses) |h| dockerBuild(ctx, root, d, h);
+    for (harnesses) |h| podmanBuild(ctx, root, d, h);
     return 0;
 }
 
-/// The containers of every docker session, once per runtime the sessions use
-/// (`dockerLs`). Sessions from before runtimes were recorded use the one
+/// The containers of every podman session, once per runtime the sessions use
+/// (`podmanLs`). Sessions from before runtimes were recorded use the one
 /// found now.
-pub fn dockerLs(ctx: Ctx) u8 {
-    const mine = session.localSessions(ctx, "docker");
+pub fn podmanLs(ctx: Ctx) u8 {
+    const mine = session.localSessions(ctx, "podman");
     var recorded: std.ArrayList(?Runtime) = .empty;
     var any_missing = false;
     for (mine) |n| {
@@ -254,7 +254,7 @@ pub fn dockerLs(ctx: Ctx) u8 {
         };
         if (!seen) used.append(ctx.arena, choice) catch {};
     }
-    if (used.items.len == 0) util.errPrint("yolo: no container runtime found to list the docker sessions\n", .{});
+    if (used.items.len == 0) util.errPrint("yolo: no container runtime found to list the podman sessions\n", .{});
     for (used.items) |r| {
         util.sayf("runtime: {s}", .{r.exe});
         const d = config(ctx, r);
@@ -267,25 +267,25 @@ pub fn dockerLs(ctx: Ctx) u8 {
     return 0;
 }
 
-pub fn dockerNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Docker, name: []const u8, harness: []const u8, opts: []const []const u8) u8 {
+pub fn podmanNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Podman, name: []const u8, harness: []const u8, opts: []const []const u8) u8 {
     // Mounts first: nothing is created if an option is bad.
     var mounts: std.ArrayList([]const u8) = .empty;
     for (opts) |o| {
         if (mem.eql(u8, o, "-v") or mem.eql(u8, o, "--volume")) continue;
-        if (mem.startsWith(u8, o, "-")) util.dief("docker: unknown option {s}", .{o});
+        if (mem.startsWith(u8, o, "-")) util.dief("podman: unknown option {s}", .{o});
         appendMaybe(&mounts, ctx, "-v");
         appendMaybe(&mounts, ctx, volumeSpec(ctx, o));
     }
 
     // The session exists from here on, so `yolo ls` shows it while the image
     // builds; `state` says what it's doing, until it's ready.
-    const dir = session.create(ctx, name, "docker", harness);
+    const dir = session.create(ctx, name, "podman", harness);
     writeRuntime(ctx, dir, runtime);
     util.errPrint("yolo: runtime {s}\n", .{runtime.exe});
     const img = image(ctx.arena, harness) catch "";
     if (util.quiet(ctx, &.{ d.rt.exe, "image", "inspect", img }) != 0) {
         util.writeFileOrDie(ctx, util.join(ctx, &.{ dir, "state" }), "building\n");
-        dockerBuild(ctx, root, d, harness);
+        podmanBuild(ctx, root, d, harness);
     }
     util.writeFileOrDie(ctx, util.join(ctx, &.{ dir, "state" }), "starting\n");
     util.createDirPath(ctx, d.home) catch |e| util.dief("can't create {s}: {t}", .{ d.home, e });
@@ -302,14 +302,14 @@ pub fn dockerNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Docker, name: 
             break :blk b.items;
         };
         const key = util.b64decode(ctx.arena, stripped) catch
-            util.dief("docker: SSH_PRIVATE_KEY is not valid base64", .{});
+            util.dief("podman: SSH_PRIVATE_KEY is not valid base64", .{});
         const key_path = util.join(ctx, &.{ dir, "ssh_key" });
         util.writeFile(ctx, key_path, key, @fromBackingInt(@intCast(0o600))) catch |e|
             util.dief("can't write {s}: {t}", .{ key_path, e });
         appendSlice(&key_mount, ctx, &.{ "-v", std.fmt.allocPrint(ctx.arena, "{s}:/run/yolo-key/id:ro", .{key_path}) catch "" });
     } else if (key_file) |f| {
-        if (!util.isReadable(ctx, f)) util.dief("docker: cannot read {s}", .{f});
-        const real = util.realPath(ctx, f) orelse util.dief("docker: can't resolve {s}", .{f});
+        if (!util.isReadable(ctx, f)) util.dief("podman: cannot read {s}", .{f});
+        const real = util.realPath(ctx, f) orelse util.dief("podman: can't resolve {s}", .{f});
         appendSlice(&key_mount, ctx, &.{ "-v", std.fmt.allocPrint(ctx.arena, "{s}:/run/yolo-key/id:ro", .{real}) catch "" });
     } else if (noSocketRelay(d)) {
         util.errPrint("yolo: {s} (a VM on macOS) can't relay the SSH agent; set SSH_PRIVATE_KEY_FILE for SSH in the session\n", .{std.fs.path.basename(d.rt.exe)});
@@ -361,7 +361,7 @@ pub fn dockerNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Docker, name: 
     appendSlice(&argv, ctx, signers.items);
     appendSlice(&argv, ctx, mounts.items);
     appendMaybe(&argv, ctx, img);
-    if (util.quiet(ctx, argv.items) != 0) util.dief("docker: could not start {s}", .{cname});
+    if (util.quiet(ctx, argv.items) != 0) util.dief("podman: could not start {s}", .{cname});
 
     util.errPrint("started {s} ({s}: {s}); waiting for init...\n", .{ cname, harness, img });
     const t0 = util.monoNow(ctx);
@@ -379,7 +379,7 @@ pub fn dockerNew(ctx: Ctx, root: []const u8, runtime: Runtime, d: Docker, name: 
     return 0;
 }
 
-pub fn dockerAttach(ctx: Ctx, d: Docker, name: []const u8, args: []const []const u8) u8 {
+pub fn podmanAttach(ctx: Ctx, d: Podman, name: []const u8, args: []const []const u8) u8 {
     const dir = session.dir(ctx, name);
     const tty = util.terminals(ctx);
     const key_mode = util.fileExists(ctx, util.join(ctx, &.{ dir, "ssh_key_mode" }));
@@ -434,7 +434,7 @@ pub fn dockerAttach(ctx: Ctx, d: Docker, name: []const u8, args: []const []const
     return util.inherit(ctx, argv.items);
 }
 
-pub fn dockerLogs(ctx: Ctx, d: Docker, name: []const u8, args: []const []const u8) u8 {
+pub fn podmanLogs(ctx: Ctx, d: Podman, name: []const u8, args: []const []const u8) u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     appendSlice(&argv, ctx, &.{ d.rt.exe, "logs" });
     appendSlice(&argv, ctx, args);
@@ -442,8 +442,8 @@ pub fn dockerLogs(ctx: Ctx, d: Docker, name: []const u8, args: []const []const u
     return util.inherit(ctx, argv.items);
 }
 
-pub fn dockerRm(ctx: Ctx, name: []const u8) u8 {
-    const d = sessionDocker(ctx, name);
+pub fn podmanRm(ctx: Ctx, name: []const u8) u8 {
+    const d = sessionPodman(ctx, name);
     const dir = session.dir(ctx, name);
     // Workspaces are bind mounts and HOME is on the host: nothing to save.
     const cname = containerName(ctx.arena, name) catch name;

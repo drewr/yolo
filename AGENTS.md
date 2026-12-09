@@ -1,7 +1,7 @@
 # Agent Instructions
 
 yolo runs coding agents in named, isolated sessions on two backends: local
-containers (podman, colima or docker) and Datum Compute. See README.md for usage.
+containers (podman; colima or docker as fallback) and Datum Compute. See README.md for usage.
 
 ## Commit Conventions
 
@@ -25,7 +25,7 @@ host-side tooling in Zig, in the style of the modules in `src/` (after
 drewr/zigutils):
 
 - One module per concern under `src/` (`util`, `json`, `session`, `keys`,
-  `datum`, `docker`, `infra`, `images`), with `main.zig` holding dispatch, the
+  `datum`, `podman`, `infra`, `images`), with `main.zig` holding dispatch, the
   usage text and the `Backend` union. A new backend is a new arm of the union
   plus its name in `loadBackend`.
 - In each file: pure `pub` functions first, then an `// IO boundary` divider,
@@ -46,7 +46,7 @@ drewr/zigutils):
   read-only source; a bare `zig-out/bin/yolo` lacks those tools. Commands that
   write to `image/` refuse the store copy.
 - Tools that aren't in nixpkgs or must be the host's own (datumctl,
-  docker/podman/colima, ssh, ssh-keygen, ssh-add, aws, nix, git) come from
+  podman (colima or docker as fallback), ssh, ssh-keygen, ssh-add, aws, nix, git) come from
   PATH; say so in the module's header comment.
 
 Not everything moves: the scripts inside the image (`image/init.sh`, `ws`,
@@ -65,12 +65,13 @@ on that class the whole image lives in RAM.
   answer, and reads its ticket over SSM when none is saved.
 - `image/init.sh` is PID 1 in every image. `YOLO_MODE=datum` (the default)
   serves SSH over iroh and mounts the shared home; `YOLO_MODE=local` sets up
-  the same user and environment and idles for `docker exec`.
+  the same user and environment and idles for `podman exec`.
 - Paths in init are inside the sandbox. The one host path it touches is the
-  top of the docker backend's bind-mounted home, and only to hand it back to
+  top of the podman backend's bind-mounted home, and only to hand it back to
   the host user.
 - Session files are an interface: sessions made by an older yolo must keep
-  working (`iroh_secret`, `ticket`, `known_hosts`, `class`, ...).
+  working (`iroh_secret`, `ticket`, `known_hosts`, `class`, ...). An older
+  session's `docker` backend record is rewritten to `podman` on the next run.
 
 ## Checks
 
@@ -93,9 +94,9 @@ Rebuild every harness image for both classes after changing anything in
 `--class general-purpose`), and commit the new digests in `image/images` and
 `image/images-general-purpose` together with the change.
 
-## Claude settings (docker backend)
+## Claude settings (podman backend)
 
-`image/claude/settings.json` and `claude-state.json` seed a docker session's
+`image/claude/settings.json` and `claude-state.json` seed a podman session's
 home when it has none. If the API key is rotated, attach to a session, answer
 the approval prompt, then copy the new `customApiKeyResponses.approved` value
 from `~/.claude.json` into `image/claude/claude-state.json`.

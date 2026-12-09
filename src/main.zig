@@ -1,5 +1,5 @@
-//! yolo: run coding agents in named, isolated sessions, locally (docker or
-//! podman) or on Datum Compute. Each session runs one harness's image: claude
+//! yolo: run coding agents in named, isolated sessions, locally (podman) or
+//! on Datum Compute. Each session runs one harness's image: claude
 //! (default), gemini, codex, opencode or pi. `yolo help` lists the commands.
 //!
 //! Session state lives in $YOLO_STATE (~/.local/state/yolo/sessions/NAME): at
@@ -7,8 +7,8 @@
 //! tickets). Only `yolo new` needs --backend; later commands read it there.
 //!
 //! Not in nixpkgs, or deliberately the host's, so taken from PATH: datumctl
-//! (datum backend and builds), podman, colima or docker (docker backend), ssh,
-//! ssh-keygen, ssh-add, aws, git and nix.
+//! (datum backend and builds), podman (podman backend; colima or docker as
+//! fallback), ssh, ssh-keygen, ssh-add, aws, git and nix.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -18,7 +18,7 @@ const util = @import("util.zig");
 const json = @import("json.zig");
 const session = @import("session.zig");
 const keys = @import("keys.zig");
-const docker = @import("docker.zig");
+const podman = @import("podman.zig");
 const datum = @import("datum.zig");
 const infra = @import("infra.zig");
 const images = @import("images.zig");
@@ -29,40 +29,40 @@ const Ctx = util.Ctx;
 /// A new backend is a new arm here plus its name in loadBackend.
 pub const Backend = union(enum) {
     /// The runtime a new session gets; later commands read the recorded one.
-    docker: docker.Runtime,
+    podman: podman.Runtime,
     datum: datum.Datum,
 
     pub fn new(ctx: Ctx, self: Backend, root: []const u8, name: []const u8, harness: []const u8, opts: []const []const u8) u8 {
         return switch (self) {
-            .docker => |r| docker.dockerNew(ctx, root, r, docker.config(ctx, r), name, harness, opts),
+            .podman => |r| podman.podmanNew(ctx, root, r, podman.config(ctx, r), name, harness, opts),
             .datum => |d| datum.datumNew(ctx, d, name, harness, opts),
         };
     }
 
     pub fn attach(ctx: Ctx, self: Backend, name: []const u8, args: []const []const u8) u8 {
         return switch (self) {
-            .docker => |r| docker.dockerAttach(ctx, docker.config(ctx, r), name, args),
+            .podman => |r| podman.podmanAttach(ctx, podman.config(ctx, r), name, args),
             .datum => |d| datum.datumAttach(ctx, d, name, args),
         };
     }
 
     pub fn ls(ctx: Ctx, self: Backend, full: bool) u8 {
         return switch (self) {
-            .docker => docker.dockerLs(ctx),
+            .podman => podman.podmanLs(ctx),
             .datum => |d| datum.datumLs(ctx, d, full),
         };
     }
 
     pub fn logs(ctx: Ctx, self: Backend, name: []const u8, args: []const []const u8) u8 {
         return switch (self) {
-            .docker => |r| docker.dockerLogs(ctx, docker.config(ctx, r), name, args),
+            .podman => |r| podman.podmanLogs(ctx, podman.config(ctx, r), name, args),
             .datum => |d| datum.datumLogs(ctx, d, name, args),
         };
     }
 
     pub fn rm(ctx: Ctx, self: Backend, name: []const u8) u8 {
         return switch (self) {
-            .docker => docker.dockerRm(ctx, name),
+            .podman => podman.podmanRm(ctx, name),
             .datum => |d| datum.datumRm(ctx, d, name),
         };
     }
@@ -70,9 +70,22 @@ pub const Backend = union(enum) {
 
 /// The backend named on the command line (`loadBackend`).
 pub fn loadBackend(ctx: Ctx, root: []const u8, which: []const u8) Backend {
-    if (std.mem.eql(u8, which, "docker")) return .{ .docker = docker.containerRuntime(ctx) };
+    if (localBackend(which)) {
+        warnIfOldName(which);
+        return .{ .podman = podman.containerRuntime(ctx) };
+    }
     if (std.mem.eql(u8, which, "datum")) return .{ .datum = datum.config(ctx, root) };
-    util.dief("unknown backend '{s}' (docker or datum)", .{which});
+    util.dief("unknown backend '{s}' (podman or datum)", .{which});
+}
+
+/// The local backend's name; `docker` is the name sessions recorded before
+/// the rename, and still works as an alias (`localBackend`).
+fn localBackend(which: []const u8) bool {
+    return std.mem.eql(u8, which, "podman") or std.mem.eql(u8, which, "docker");
+}
+
+fn warnIfOldName(which: []const u8) void {
+    if (std.mem.eql(u8, which, "docker")) util.warn("the 'docker' backend is now 'podman'", .{});
 }
 
 /// The backend a session was made with, read from its `backend` file;
@@ -83,17 +96,17 @@ pub fn sessionBackend(ctx: Ctx, root: []const u8, name: []const u8) Backend {
 }
 
 pub const usage =
-    \\yolo: run coding agents in named, isolated sessions, locally (docker or
-    \\podman) or on Datum Compute. Each session runs one harness's image: claude
+    \\yolo: run coding agents in named, isolated sessions, locally (podman) or
+    \\on Datum Compute. Each session runs one harness's image: claude
     \\(default), gemini, codex, opencode or pi.
     \\
-    \\  yolo new NAME [--backend docker|datum] [--agent HARNESS] [backend options]
+    \\  yolo new NAME [--backend podman|datum] [--agent HARNESS] [backend options]
     \\                                    create a session and wait until it's ready
     \\  yolo attach NAME [args...]        shell as drewr, or run a command (alias: ssh)
     \\  yolo ls [--full]                  list sessions (--full: whole image references)
     \\  yolo logs NAME [args...]          session logs
     \\  yolo rm NAME                      save workspaces, then delete the session
-    \\  yolo build HARNESS... [--backend docker|datum] [--class CLASS]
+    \\  yolo build HARNESS... [--backend podman|datum] [--class CLASS]
     \\                                    build images (datum: on the EC2 build box,
     \\                                    for --class unikernel or general-purpose)
     \\  yolo sync-pins                    pin image/flake.lock to the dotfiles' revisions
@@ -102,9 +115,9 @@ pub const usage =
     \\                                    launch [REV] | ticket | ipv6 | start | stop | status | terminate,
     \\                                    and for the build box, tunnel [PORT]
     \\
-    \\The backend defaults to $YOLO_BACKEND, else docker; after `new`, each session
+    \\The backend defaults to $YOLO_BACKEND, else podman; after `new`, each session
     \\remembers its own. Backend options for `new`:
-    \\  docker  -v HOST:CONTAINER[:ro]    bind-mount a directory (repeatable)
+    \\  podman  -v HOST:CONTAINER[:ro]    bind-mount a directory (repeatable)
     \\  datum   --key PUBKEY_FILE         authorize this key instead of the agent's
     \\          --no-home                 private, ephemeral HOME, not the shared home
     \\          --class unikernel|general-purpose
@@ -143,7 +156,10 @@ pub fn run(ctx: Ctx, args: []const [:0]const u8) u8 {
     const first = if (rest.len > 0) rest[0] else "";
     const is_help = isHelp(first);
     const is_version = isVersion(first);
-    if (!is_help and !is_version) session.migrateAgentSandboxState(ctx);
+    if (!is_help and !is_version) {
+        session.migrateAgentSandboxState(ctx);
+        session.migrateDockerBackend(ctx);
+    }
 
     if (rest.len > 0 and std.mem.eql(u8, first, "new")) return cmdNew(ctx, root, rest[1..]);
     if (rest.len > 0 and (std.mem.eql(u8, first, "attach") or std.mem.eql(u8, first, "ssh"))) return cmdAttach(ctx, root, rest[1..]);
@@ -201,9 +217,9 @@ pub fn needCheckout(root: []const u8, what: []const u8) void {
 // ---------------------------------------------------------------------------
 
 fn cmdNew(ctx: Ctx, root: []const u8, rest: []const []const u8) u8 {
-    if (rest.len == 0) util.die("usage: yolo new NAME [--backend docker|datum] [--agent HARNESS] [options]");
+    if (rest.len == 0) util.die("usage: yolo new NAME [--backend podman|datum] [--agent HARNESS] [options]");
     const name = rest[0];
-    var backend = ctx.opt("BACKEND", "docker");
+    var backend = ctx.opt("BACKEND", "podman");
     var harness = ctx.opt("AGENT", "claude");
     var i: usize = 1;
     var extra: std.ArrayList([]const u8) = .empty;
@@ -287,16 +303,16 @@ fn cmdLs(ctx: Ctx, root: []const u8, full: bool) u8 {
 }
 
 /// List one backend's sessions for `ls`. Unlike `loadBackend`, this must not
-/// need a working runtime: the docker backend lists what each session
+/// need a working runtime: the podman backend lists what each session
 /// recorded and reports a runtime it can't find, as the Haskell does.
 fn lsBackend(ctx: Ctx, root: []const u8, which: []const u8, full: bool) u8 {
-    if (std.mem.eql(u8, which, "docker")) return docker.dockerLs(ctx);
+    if (localBackend(which)) return podman.podmanLs(ctx);
     if (std.mem.eql(u8, which, "datum")) return datum.datumLs(ctx, datum.config(ctx, root), full);
-    util.dief("unknown backend '{s}' (docker or datum)", .{which});
+    util.dief("unknown backend '{s}' (podman or datum)", .{which});
 }
 
 fn cmdBuild(ctx: Ctx, root: []const u8, rest: []const []const u8) u8 {
-    var backend = ctx.opt("BACKEND", "docker");
+    var backend = ctx.opt("BACKEND", "podman");
     var cls: ?[]const u8 = null;
     var hs: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
@@ -313,14 +329,15 @@ fn cmdBuild(ctx: Ctx, root: []const u8, rest: []const []const u8) u8 {
         }
     }
     for (hs.items) |h| session.checkHarness(h);
-    if (hs.items.len == 0) util.die("usage: yolo build HARNESS... [--backend docker|datum] [--class CLASS]");
+    if (hs.items.len == 0) util.die("usage: yolo build HARNESS... [--backend podman|datum] [--class CLASS]");
     if (std.mem.eql(u8, backend, "datum")) {
         const c = cls orelse "unikernel";
         return datum.buildDatum(ctx, root, c, hs.items);
     }
-    if (std.mem.eql(u8, backend, "docker")) {
+    if (localBackend(backend)) {
+        warnIfOldName(backend);
         if (cls != null) util.die("--class is for the datum backend");
-        return docker.buildAll(ctx, root, hs.items);
+        return podman.buildAll(ctx, root, hs.items);
     }
     util.dief("unknown backend '{s}'", .{backend});
 }
@@ -331,6 +348,6 @@ test {
     _ = session;
     _ = infra;
     _ = images;
-    _ = docker;
+    _ = podman;
     _ = @import("golden_test.zig");
 }
