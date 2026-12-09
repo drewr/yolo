@@ -213,44 +213,68 @@ fn readRuntime(ctx: Ctx, dir: []const u8) ?Runtime {
     return parseRuntime(text);
 }
 
-/// The shared lower layer of every local image (`ensureLocalBase`).
+/// The shared lower layer of every local image (`buildLocalImage`).
 const LOCAL_BASE_IMAGE = "yolo-base:local";
 
-/// Build the shared local base image if it's missing: the local base tools
-/// and the scaffolding, `local-base` from Dockerfile.local in BASE=scratch
-/// mode. Every local harness image is built FROM it, so the hundreds of MB
-/// of shared closure live in local storage once. A stale base (image/
-/// changed since it was built) is kept; `podman rmi yolo-base:local` forces
-/// a rebuild.
-fn ensureLocalBase(ctx: Ctx, root: []const u8, d: Podman) void {
-    if (util.quiet(ctx, &.{ d.rt.exe, "image", "inspect", LOCAL_BASE_IMAGE }) == 0) return;
-    util.errPrint("yolo: building {s}\n", .{LOCAL_BASE_IMAGE});
-    const code = util.inherit(ctx, &.{
-        d.rt.exe,                            "build",
-        "--build-arg",                       "BASE=scratch",
-        "--build-arg",                       "HARNESS=local-base",
-        "-t",                                LOCAL_BASE_IMAGE,
-        "-f",                                util.join(ctx, &.{ root, "image/Dockerfile.local" }),
-        util.join(ctx, &.{ root, "image" }),
-    });
-    if (code != 0) util.die("podman: could not build yolo-base:local");
+/// Build the local images on Linux. The rootfs is built on the host, where
+/// the nix store is warm, and passed to podman as the `payload` build
+/// context — nothing is downloaded inside the container. On macOS the host
+/// builds darwin rootfs, not linux, so the build runs inside the container
+/// (`Dockerfile.local-nix`).
+const host_side_build = builtin.os.tag == .linux;
+
+/// `nix build --no-link --print-out-paths <root>/image#ATTR` on the host,
+/// dies on failure.
+fn hostNixBuild(ctx: Ctx, root: []const u8, attr: []const u8) []const u8 {
+    const expr = std.fmt.allocPrint(ctx.arena, "{s}/image#{s}", .{ root, attr }) catch util.die("out of memory");
+    const r = util.capture(ctx, &.{ "nix", "--extra-experimental-features", "nix-command flakes", "build", "--no-link", "--print-out-paths", expr }, .{}) catch
+        util.dief("podman: cannot run nix to build {s}", .{expr});
+    if (r.term != .exited or r.code != 0)
+        util.dief("podman: nix could not build {s}:\n{s}", .{ expr, util.trim(r.stderr) });
+    return util.trim(r.stdout);
 }
 
-/// `yolo/HARNESS:local` from image/Dockerfile.local: the harness's own
-/// closure on top of `yolo-base:local` (built first, when missing). Dies
-/// when the build fails.
+fn dockerfileLocal(ctx: Ctx, root: []const u8) []const u8 {
+    return util.join(ctx, &.{ root, if (host_side_build) "image/Dockerfile.local" else "image/Dockerfile.local-nix" });
+}
+
+/// Build one local image: `payload_attr`'s rootfs from the image flake
+/// (`local-base` or `local-<harness>`), on top of `base`.
+fn buildLocalImage(ctx: Ctx, root: []const u8, d: Podman, opts: struct { payload_attr: []const u8, base: []const u8, tag: []const u8 }) void {
+    var argv: std.ArrayList([]const u8) = .empty;
+    appendSlice(&argv, ctx, &.{ d.rt.exe, "build", "--build-arg", std.fmt.allocPrint(ctx.arena, "BASE={s}", .{opts.base}) catch "" });
+    if (host_side_build) {
+        const payload = hostNixBuild(ctx, root, opts.payload_attr);
+        appendSlice(&argv, ctx, &.{ "--build-context", std.fmt.allocPrint(ctx.arena, "payload={s}", .{payload}) catch "" });
+    } else {
+        appendSlice(&argv, ctx, &.{ "--build-arg", std.fmt.allocPrint(ctx.arena, "HARNESS={s}", .{opts.payload_attr}) catch "" });
+    }
+    appendSlice(&argv, ctx, &.{ "-t", opts.tag, "-f", dockerfileLocal(ctx, root), util.join(ctx, &.{ root, "image" }) });
+    const code = util.inherit(ctx, argv.items);
+    if (code != 0) util.dief("podman: could not build {s}", .{opts.tag});
+}
+
+/// Build the shared local base image: the local base tools and the
+/// scaffolding, `local-base` from image/Dockerfile.local (BASE=scratch).
+/// Every local harness image is built FROM it, so the hundreds of MB of
+/// shared closure live in local storage once. On Linux it is rebuilt every
+/// time — the host store makes that cheap — so image/ edits are picked up
+/// without a manual `podman rmi yolo-base:local`; elsewhere a stale base is
+/// kept and `podman rmi yolo-base:local` forces a rebuild.
+fn ensureLocalBase(ctx: Ctx, root: []const u8, d: Podman) void {
+    if (!host_side_build and util.quiet(ctx, &.{ d.rt.exe, "image", "inspect", LOCAL_BASE_IMAGE }) == 0) return;
+    util.errPrint("yolo: building {s}\n", .{LOCAL_BASE_IMAGE});
+    buildLocalImage(ctx, root, d, .{ .payload_attr = "local-base", .base = "scratch", .tag = LOCAL_BASE_IMAGE });
+}
+
+/// `yolo/HARNESS:local` from image/Dockerfile.local{,-nix}: the harness's
+/// own closure on top of `yolo-base:local` (built first, when missing).
+/// Dies when the build fails.
 pub fn podmanBuild(ctx: Ctx, root: []const u8, d: Podman, harness: []const u8) void {
     ensureLocalBase(ctx, root, d);
     util.errPrint("yolo: building {s}\n", .{image(ctx.arena, harness) catch harness});
-    const code = util.inherit(ctx, &.{
-        d.rt.exe,                            "build",
-        "--build-arg",                       "BASE=yolo-base:local",
-        "--build-arg",                       std.fmt.allocPrint(ctx.arena, "HARNESS=local-{s}", .{harness}) catch "",
-        "-t",                                image(ctx.arena, harness) catch "",
-        "-f",                                util.join(ctx, &.{ root, "image/Dockerfile.local" }),
-        util.join(ctx, &.{ root, "image" }),
-    });
-    if (code != 0) util.dief("podman: could not build {s}", .{image(ctx.arena, harness) catch harness});
+    const attr = std.fmt.allocPrint(ctx.arena, "local-{s}", .{harness}) catch harness;
+    buildLocalImage(ctx, root, d, .{ .payload_attr = attr, .base = LOCAL_BASE_IMAGE, .tag = image(ctx.arena, harness) catch harness });
 }
 
 /// `yolo build HARNESS... --backend podman`: one image per harness.
