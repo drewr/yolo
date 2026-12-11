@@ -1,6 +1,0 @@
-# One pinned image per harness for the general-purpose class (yolo build HARNESS --backend datum --class general-purpose).
-claude    ghcr.io/drewr/agent-claude@sha256:43e16e90ad2062491a0ce08a5927c2d8e79cb2edb2894debe78ee0bec749f72e
-opencode  ghcr.io/drewr/agent-opencode@sha256:7846aba51033722d0059e0da515dc9ceed3f0dbd82f91fad14682c1da812bea8
-pi        ghcr.io/drewr/agent-pi@sha256:64a4e8cf04a1ba2bfeeaf0ec72d28a2cef4d7132700d6050c18f07b68def1d36
-codex     ghcr.io/drewr/agent-codex@sha256:a7b8b7b1bf5e6fae6c919bfc030ebd6619e7f6084376099fa005facf19626c19
-gemini    ghcr.io/drewr/agent-gemini@sha256:8ad143378b03bfb7749c67686460fe3457132bf576090fda2288bb9e40d2f31c

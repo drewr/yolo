@@ -4,7 +4,7 @@ Why this exists: yolo sessions run either in a local container (podman) or on
 Datum Compute. We looked at what it would take to run a session inside a **local
 microVM** instead — a stronger boundary for agent-generated code — and how the
 options compare. Short version: podman locally plus datum's
-unikernel/general-purpose classes remotely covers the need; nothing here is
+general-purpose class remotely covers the need; nothing here is
 worth building until one of the "when it makes sense" notes applies.
 
 ## The axes that matter
@@ -35,7 +35,7 @@ worth building until one of the "when it makes sense" notes applies.
 | **QEMU/KVM 11.1.2** | full VM | persistent; most flexible (and TCG emulation without KVM) | kernel+rootfs; or any disk image | Linux everywhere | large, slow, most compatible | fallback for odd platforms; rarely the right fit |
 | **Incus 7.7.0** (LXD fork) | VM (qemu/kvm) or container | persistent; `incus exec`, logs, exec | Incus VM images — **not** OCI | Linux | a whole daemon + client + storage | separate image pipeline; wrong image format for yolo |
 | **Tart 2.42.0** | VM (Apple Virtualization.framework) | persistent | Tart images (OCI-registry layout) | macOS arm64 only | macOS-only VMs | viable macOS local VM; separate ecosystem, unneeded on Linux |
-| **datum unikernel / general-purpose** | VM on Datum infra | persistent; SSH over iroh | the pinned Datum images | Datum (remote) | none locally | the remote answer; general-purpose = standard Linux container with the FUSE capabilities, unikernel = RAM-only |
+| **datum general-purpose** | VM on Datum infra | persistent; SSH over iroh | the pinned Datum images | Datum (remote) | none locally | the remote answer; a standard Linux container with the FUSE capabilities |
 
 ## Per-technology notes
 
@@ -77,11 +77,10 @@ worth building until one of the "when it makes sense" notes applies.
 - **Tart.** The macOS arm64 answer to local VMs (Linux or macOS guests). On
   Linux hosts it's irrelevant; note it exists for the Apple-silicon case,
   where `podman machine` already gives VM-backed isolation anyway.
-- **datum unikernel vs general-purpose.** unikernel (default): image runs
-  entirely in RAM, minimal devices. general-purpose: a standard Linux
-  container with the extra capabilities the shared home's FUSE mount needs,
-  store on disk, 2 GiB cap on `d1-standard-2`. Both attach via SSH over iroh
-  with a pinned host key.
+- **datum general-purpose.** A standard Linux container with the extra
+  capabilities the shared home's FUSE mount needs, store on disk, 2 GiB cap
+  on `d1-standard-2`. Attaches via SSH over iroh with a pinned host key.
+  (The unikernel class was dropped; general-purpose is the only one.)
 
 ## When each makes sense
 

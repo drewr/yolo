@@ -1,10 +1,9 @@
-# One pinned image per harness (x86_64-linux), used by the datum backend:
+# One pinned image per harness (linux/amd64), used by the datum backend:
 # yolo new NAME --backend datum --agent HARNESS.
 # Rebuild on the EC2 build box with: yolo build HARNESS --backend datum
 # (rewrites that harness's line).
-codex     ghcr.io/drewr/agent-codex@sha256:4c4ac1a05c01a29e17f9c4cb119ab409036a2720a6de10e596fd3fe87d7fca88
-claude    ghcr.io/drewr/agent-claude@sha256:45d5f37543b3c98ba8e0903b326f22a7b9c3cc61a863db3b274bdc54dd8f3e50
-gemini    ghcr.io/drewr/agent-gemini@sha256:c4a35e26c982a462dce695cd28b984d633a7f7ad672ffff95b2dc837f3d67887
-opencode  ghcr.io/drewr/agent-opencode@sha256:08e6feea1cb82bff6645b39bc1e2209a616b9bb360ff245f870d6702addad78c
-pi        ghcr.io/drewr/agent-pi@sha256:9d91ab6db2e79cb731266519b8da440e277de2b6f881b099b81b06d10fa61bc7
-jump      ghcr.io/drewr/agent-jump@sha256:b6f5cd878e574d027aff8ccdf6280ff8b32b4f469ba5506f52ab0fc438996c38
+claude    ghcr.io/drewr/agent-claude@sha256:43e16e90ad2062491a0ce08a5927c2d8e79cb2edb2894debe78ee0bec749f72e
+opencode  ghcr.io/drewr/agent-opencode@sha256:7846aba51033722d0059e0da515dc9ceed3f0dbd82f91fad14682c1da812bea8
+pi        ghcr.io/drewr/agent-pi@sha256:64a4e8cf04a1ba2bfeeaf0ec72d28a2cef4d7132700d6050c18f07b68def1d36
+codex     ghcr.io/drewr/agent-codex@sha256:a7b8b7b1bf5e6fae6c919bfc030ebd6619e7f6084376099fa005facf19626c19
+gemini    ghcr.io/drewr/agent-gemini@sha256:8ad143378b03bfb7749c67686460fe3457132bf576090fda2288bb9e40d2f31c
