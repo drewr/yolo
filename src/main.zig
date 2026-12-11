@@ -119,9 +119,11 @@ pub const usage =
     \\  yolo infra buildbox|meta CMD      the EC2 build box and the shared home's metadata host:
     \\                                    launch [REV] | ticket | ipv6 | start | stop | status | terminate,
     \\                                    and for the build box, tunnel [PORT]
-    \\  yolo jump BOX connect [--accept-new] [USER@]HOST[:PORT]
+    \\  yolo jump BOX connect [--accept-new] [--pigeons ID] [USER@]HOST[:PORT]
     \\                                    from jump box BOX, hold ssh -A to HOST (a host or one
-    \\                                    of your sessions), reconnecting; attach to it
+    \\                                    of your sessions, or with --pigeons ID also a fallback
+    \\                                    route through its `pigeons roost` when direct isn't
+    \\                                    reachable), reconnecting; attach to it
     \\  yolo cfg get|put|rm|list [--secret] [KEY]
     \\                                    read, write (value on stdin), remove or list the entries
     \\                                    of the Config at $YOLO_CONFIG_URL; get exits 3 when the
