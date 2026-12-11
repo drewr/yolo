@@ -170,6 +170,10 @@
       # agent. It reads its Config over HTTPS through `yolo cfg`, and runs yolo
       # and datumctl to launch Datum sandboxes. ssh-keyscan comes with openssh;
       # su, mount, tar and gzip are busybox applets, linked into /bin by mkRootfs.
+      # pigeons is the client for ssh to machines behind NAT with no public IP:
+      # `jump register ... pigeons=ID` writes a ProxyCommand (`pigeons fly
+      # --stdio ID`), the same shape as dumbpipe for tickets. The remote side
+      # runs `pigeons roost`; yolo never runs the roost.
       # The jump image's helper (`jump setup`, `jump login`), in that image only.
       jumpScript = pkgs.runCommand "jump" { } ''
         mkdir -p $out/bin
@@ -178,7 +182,7 @@
       '';
       # The jump image also runs the broker and its tokenizer (on 127.0.0.1:8080).
       jumpTools = [ yolo.packages.${system}.yolo datumctl datumctl-compute jumpScript yoloBroker tokenizer ]
-        ++ [ dumbpipe ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils curl jq dropbear tmux ]);
+        ++ [ dumbpipe pkgs.pigeons ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils curl jq dropbear tmux ]);
 
       # Only the locale the dotfiles' zshenv asks for (LC_ALL=en_US.UTF-8).
       locales = pkgs.glibcLocales.override { allLocales = false; locales = [ "en_US.UTF-8/UTF-8" ]; };

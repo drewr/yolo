@@ -61,6 +61,16 @@ the credentials are never written to disk or printed.
 `yolo attach` doesn't forward your SSH agent to a jump box. `-A` in the
 arguments turns it on again.
 
+The box can also hold a connection to a host that isn't a yolo session:
+`yolo jump BOX connect [--accept-new] [USER@]HOST[:PORT]`, with the host key
+it finds in `~/.ssh/known_hosts` (or `--accept-new` to trust the one the host
+offers). If the host is sometimes unreachable from the box (behind NAT or a
+firewall), run `pigeons roost` on it and pass the endpoint id it prints:
+`yolo jump BOX connect --accept-new --pigeons ID [USER@]HOST[:PORT]`. The box
+then tries the direct route first and falls back to the roost
+(`pigeons fly --stdio`), so sshd on it needs no public address. The jump box
+holding such a connection also works for `ssh` typed by hand on the box.
+
 ## Inside a session
 
 The same image and init run on both backends:

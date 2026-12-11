@@ -10,8 +10,9 @@
 #                  load         add the private key on stdin to the persistent
 #                               agent and store it in Config (ssh BOX load < KEY)
 #                  connect DEST ssh -A DEST in a tmux session named for it
-#                  register NAME  an ssh Host entry for a yolo sandbox or any
-#                               host, from its connection details on stdin, and
+#                  register NAME  an ssh Host entry for a yolo sandbox, any
+#                               host, or a host behind NAT running `pigeons
+#                               roost`, from its connection details on stdin, and
 #                               recorded in Config (yolo jump BOX connect does both)
 #                  seal ID      the broker's secret ID: a tokenizer secret (JSON) on
 #                               stdin, sealed for the broker and stored in Config
@@ -50,13 +51,14 @@
 # broker-* entries of Config at each boot and whenever broker-gen changes.
 # broker/README.md has the layout.
 #
-# JUMP_RUN, JUMP_ENV, JUMP_BROKER_RUN and JUMP_BROKER_OWNER are overridable for
-# tests only.
+# JUMP_RUN, JUMP_ENV, JUMP_BROKER_RUN, JUMP_BROKER_OWNER and JUMP_PIGEONS are
+# overridable for tests only.
 RUN=${JUMP_RUN:-/run/yolo}
 ENVF=${JUMP_ENV:-/etc/agent/env}
 BRUN=${JUMP_BROKER_RUN:-/run/yolo-broker}
 BSTORE=$BRUN/store
 BOWN=${JUMP_BROKER_OWNER:-yolo-broker:yolo-broker}
+PIGEONS=${JUMP_PIGEONS:-/bin/pigeons}
 TOK_ADDR=127.0.0.1:8080
 TOK_URL=http://$TOK_ADDR
 
@@ -580,6 +582,12 @@ valid_dest() {
   esac
 }
 
+# A pigeons endpoint id: the roost's public identity, 64 lowercase hex.
+valid_pigeons() {
+  [ "${#1}" -eq 64 ] || return 1
+  case $1 in *[!0-9a-f]*) return 1 ;; esac
+}
+
 # `hold DEST`: a detached tmux session (named for DEST) running hold_loop, so
 # the connection outlives every login. Holding an already-held DEST is a no-op.
 hold() {
@@ -623,10 +631,18 @@ connect() {
 #   dest=        what to hold: USER@NAME, or NAME
 #   alias=       the name its host key is pinned under (HostKeyAlias)
 #   hostname=    to reach it directly (DNS name or IP), and port= if not 22
-#   ticket=      or to reach it over iroh (a yolo sandbox, or a host running
+#   ticket=      to reach it over iroh (a yolo sandbox, or a host running
 #                dumbpipe listen-tcp)
+#   pigeons=     to reach it over iroh through its pigeons roost: the roost's
+#                endpoint id, 64 lowercase hex (a machine behind NAT with no
+#                public IP; `pigeons roost` on it prints the id). With
+#                hostname= too, pigeons is the fallback when direct isn't
+#                reachable. port= applies to the direct route only.
 #   known_hosts= its host key, "ALIAS TYPE KEY" (repeatable)
 #   accept_new=1 no host key given: take the one the host offers now, once
+# One of ticket=, hostname= or pigeons= is required. hostname= and pigeons=
+# may both be given (direct preferred, pigeons the fallback); ticket= can't
+# be combined with either. port= applies to the direct route only.
 # Writes its ssh Host entry (register_local) and records the details, with
 # the host key resolved, as conn.NAME in the box's Config, from which the
 # box re-registers and re-holds it after a restart.
@@ -644,12 +660,35 @@ register() {
 }
 
 # Trust on first use: the payload on stdin, minus accept_new, plus the host
-# keys the host offers now (ssh-keyscan), under its alias.
+# keys the host offers now, under its alias. A direct host is scanned with
+# ssh-keyscan; a pigeons peer is probed over ssh through the proxy (ssh-keyscan
+# has no ProxyCommand), and accept-new records the offered key before
+# authentication, which is expected to fail. The probe's known_hosts is on
+# $RUN and removed at once.
 accept_new() {
   p=$(cat)
   get() { printf '%s\n' "$p" | sed -n "s/^$1=//p" | head -1; }
-  h=$(get hostname) port=$(get port) a=$(get alias)
-  [ -n "$h" ] || { echo "jump register: accept_new needs hostname=" >&2; return 2; }
+  h=$(get hostname) port=$(get port) a=$(get alias) pg=$(get pigeons)
+  if [ -n "$pg" ]; then
+    valid_pigeons "$pg" || { echo "jump register: accept_new needs a valid pigeons= (64 hex)" >&2; return 2; }
+    d=$RUN/.scan.$$
+    rm -rf "$d"
+    (umask 077; mkdir "$d") || return 1
+    ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$d/kh" \
+        -o HashKnownHosts=no -o BatchMode=yes -o ConnectTimeout=15 \
+        -o PreferredAuthentications=none -o CanonicalizeHostname=no \
+        -o "ProxyCommand=/bin/env -u IROH_SECRET $PIGEONS fly --stdio $pg 2>/dev/null" \
+        -o HostName="$a" "$a" true >/dev/null 2>&1
+    keys=$(awk -v a="$a" 'NF >= 3 && $1 == a { print "known_hosts=" $1 " " $2 " " $3 }' "$d/kh" 2>/dev/null)
+    rm -rf "$d"
+    [ -n "$keys" ] || { echo "jump register: no host key from the pigeons peer" >&2; return 1; }
+    echo "jump register: trusting the pigeons peer's host key on first use:" >&2
+    printf '%s\n' "$keys" | sed 's/^known_hosts=[^ ]* /  /' >&2
+    printf '%s\n' "$p" | grep -vx 'accept_new=1'
+    printf '%s\n' "$keys"
+    return 0
+  fi
+  [ -n "$h" ] || { echo "jump register: accept_new needs hostname= or pigeons=" >&2; return 2; }
   keys=$(ssh-keyscan -T 10 -p "${port:-22}" -- "$h" 2>/dev/null | awk -v a="$a" '!/^#/ && NF >= 3 { print "known_hosts=" a " " $2 " " $3 }')
   [ -n "$keys" ] || { echo "jump register: no host key from $h" >&2; return 1; }
   echo "jump register: trusting $h's host key on first use:" >&2
@@ -662,22 +701,30 @@ accept_new() {
 # host key pinned. Entries live in ~/.ssh/yolo/, included from ~/.ssh/config.
 register_local() {
   case $1 in ''|-*|*[!A-Za-z0-9._-]*) echo "jump register: bad name '$1'" >&2; return 2 ;; esac
-  ticket='' alias='' host='' port='' kh=''
+  ticket='' alias='' host='' port='' kh='' pigeons=''
   while IFS= read -r line; do
     case $line in
       ticket=*) ticket=${line#ticket=} ;;
       alias=*) alias=${line#alias=} ;;
       hostname=*) host=${line#hostname=} ;;
       port=*) port=${line#port=} ;;
+      pigeons=*) pigeons=${line#pigeons=} ;;
       known_hosts=*) kh="$kh${line#known_hosts=}
 " ;;
     esac
   done
   case $alias in ''|-*|*[!A-Za-z0-9._-]*) echo "jump register: bad alias" >&2; return 2 ;; esac
   case $ticket in *[!a-z0-9]*) echo "jump register: bad ticket" >&2; return 2 ;; esac
+  [ -z "$pigeons" ] || valid_pigeons "$pigeons" || { echo "jump register: bad pigeons id (64 hex)" >&2; return 2; }
   case $host in -*|*[!A-Za-z0-9.:-]*) echo "jump register: bad hostname" >&2; return 2 ;; esac
   case $port in *[!0-9]*) echo "jump register: bad port" >&2; return 2 ;; esac
-  if [ -z "$ticket" ] && [ -z "$host" ]; then echo "jump register: need ticket= or hostname=" >&2; return 2; fi
+  # ticket= is iroh's route and stays exclusive; hostname= and pigeons= may
+  # both be given, making pigeons the fallback when direct isn't reachable.
+  if [ -n "$ticket" ] && { [ -n "$host" ] || [ -n "$pigeons" ]; }; then
+    echo "jump register: ticket= can't be combined with hostname= or pigeons=" >&2; return 2
+  fi
+  if [ -z "$ticket" ] && [ -z "$host" ] && [ -z "$pigeons" ]; then echo "jump register: need ticket=, hostname= or pigeons=" >&2; return 2; fi
+  [ -z "$port" ] || [ -n "$host" ] || { echo "jump register: port= needs hostname= (pigeons-only has no port)" >&2; return 2; }
   [ -n "$kh" ] || { echo "jump register: no host key (known_hosts=)" >&2; return 2; }
   if printf '%s' "$kh" | grep -v "^$alias [a-z0-9@.-]* [A-Za-z0-9+/=]*\$" | grep -q .; then
     echo "jump register: a known_hosts line isn't 'ALIAS TYPE KEY' for $alias" >&2; return 2
@@ -691,6 +738,18 @@ register_local() {
       echo "  HostName $alias"
       # Never with the box's own iroh key (see setup).
       echo "  ProxyCommand /bin/env -u IROH_SECRET /bin/dumbpipe connect $ticket 2>/dev/null"
+    elif [ -n "$host" ] && [ -n "$pigeons" ]; then
+      # Both routes: prefer direct, fall back to the roost. ssh always goes
+      # through ProxyCommand, so the fallback is inside it: nc opens the
+      # direct connection, or the roost's. $0=host, $1=port, positional args
+      # so nothing needs escaping.
+      echo "  HostName $host"
+      [ -n "$port" ] && echo "  Port $port"
+      echo "  ProxyCommand /bin/sh -c 'if /bin/nc -z -w 3 \"\$0\" \"\$1\" 2>/dev/null; then exec /bin/nc \"\$0\" \"\$1\"; else exec /bin/env -u IROH_SECRET $PIGEONS fly --stdio $pigeons 2>/dev/null; fi' $host ${port:-22}"
+    elif [ -n "$pigeons" ]; then
+      echo "  HostName $alias"
+      # Never with the box's own iroh key (see setup).
+      echo "  ProxyCommand /bin/env -u IROH_SECRET $PIGEONS fly --stdio $pigeons 2>/dev/null"
     else
       echo "  HostName $host"
       [ -n "$port" ] && echo "  Port $port"
@@ -706,7 +765,11 @@ register_local() {
     mv "$HOME/.ssh/config.new" "$HOME/.ssh/config"
   fi
   chmod 600 "$HOME/.ssh/config"
-  echo "registered $1 (${ticket:+iroh}${host:+$host${port:+:$port}})"
+  tag=
+  [ -n "$ticket" ] && tag=iroh
+  [ -n "$host" ] && tag="${tag:+$tag,}$host${port:+:$port}"
+  [ -n "$pigeons" ] && tag="${tag:+$tag,}pigeons"
+  echo "registered $1 ($tag)"
 }
 
 # Valid as crates/broker/src/policy.rs valid_secret_id: 1 to 64 of [A-Za-z0-9_.-],

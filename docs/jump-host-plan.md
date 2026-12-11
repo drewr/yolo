@@ -18,7 +18,7 @@ Datum is the reference implementation platform. To implement jump host functiona
 
 - `config load` stores keys in a Datum Secret.
 - `jump register` stores connections in a ConfigMap.
-- `yolo jump BOX connect [--accept-new] [USER@]HOST[:PORT]` holds connections to sessions over iroh and to hosts directly.
+- `yolo jump BOX connect [--accept-new] [--pigeons ID] [USER@]HOST[:PORT]` holds connections to sessions over iroh and to hosts directly. `--pigeons ID` adds a roost's endpoint id as a fallback route.
 - When either side restarts, keys and connections come back without anyone logged in.
 
 However, the provisioning was done by hand, and the design is tied to Datum.
@@ -106,10 +106,11 @@ Restart recovery comes first: steps 1 to 3 give a box, made by `yolo new` alone,
 
 - [x] `image/jump`: `setup` runs the persistent agent, a separate agent for the box's own key, and ssh-agent-mux with 16 slots on a tmpfs. `login` is the forced command (tmux, `attach`, `load`, `connect`, `register`).
 - [x] Keys persist to the box's Secret (`jump load`) and connections to its ConfigMap (`jump register`). Boot restores both from the mounts.
-- [x] `src/jump.zig`: `yolo jump BOX connect [--accept-new] [USER@]HOST[:PORT]` reaches a session over iroh or a host directly. The host key is pinned from the client's `known_hosts`, or trusted on first use with `--accept-new`.
+- [x] `src/jump.zig`: `yolo jump BOX connect [--accept-new] [--pigeons ID] [USER@]HOST[:PORT]` reaches a session over iroh or a host directly. The host key is pinned from the client's `known_hosts`, or trusted on first use with `--accept-new`.
 - [x] Reconnect loop with backoff. Verified after a target restart and after a box restart, with nobody logged in.
 - [x] Held connections drop `IROH_SECRET`, so they don't knock the box's listener off the relay.
 - [x] Committed `fix(broker)` (tokenizer IPv6) and `feat:` (jump box), rebased onto `fix-hardcoded-identity`.
+- [x] Pigeons fallback route: when a host is sometimes unreachable from the box, `yolo jump BOX connect --pigeons ID [USER@]HOST[:PORT]` (ID = the 64-hex endpoint id `pigeons roost` prints) registers it with `hostname=` and `pigeons=`, and the box tries the direct route first and falls back to `pigeons fly --stdio` inside the ProxyCommand (busybox nc `-z` probes, `$0`=host `$1`=port, no shell escaping). `ticket=` stays exclusive; `port=` applies to the direct route only; trust-on-first-use probes the peer over ssh through the pigeons route instead of ssh-keyscan. The jump image ships the pigeons client.
 - [x] Broker phase 1 (`broker/`): iroh tunnel from a sandbox-side proxy, TLS termination with the broker's CA, per-sandbox policy, unmodified tokenizer, file store, end-to-end and hostile-sandbox tests.
 
 ### Phase 1: Config on Datum
