@@ -1,6 +1,6 @@
 # The datum backend
 
-`yolo new NAME --backend datum` spawns an agent session on Datum Compute (`unikernel` class by default) and
+`yolo new NAME --backend datum` spawns an agent session on Datum Compute (`general-purpose` class) and
 connects to it by SSH over iroh. Each session runs **one** harness from the
 dotfiles, in its own image: `claude` (default), `gemini`, `codex`, `opencode`
 or `pi`. There is no inbound port, no Connect
@@ -25,17 +25,15 @@ yolo rm work
   `--key FILE.pub`. If the private key sits next to `FILE.pub`, it is also used
   as the identity.
 - **Providers:** see "Model providers" below.
-- **Runtime class:** `--class unikernel` (default, or `$YOLO_CLASS`) or
-  `--class general-purpose`. The session remembers it (`yolo ls`, CLASS).
-  general-purpose runs a standard Linux container with the capabilities the
-  shared home's FUSE mount needs; everything else is the same. Its container is
-  capped at 2 GiB of memory on `d1-standard-2` even though the VM has 4 GB,
-  and exceeding the cap silently restarts the container.
-- **Images:** one per harness and class, pinned by digest: unikernel images in
-  `image/images`, general-purpose (standard `linux/amd64`) images in
-  `image/images-general-purpose`. Rebuild with
-  `yolo build --backend datum [--class general-purpose] HARNESS...` (the EC2
-  build box must be running); it updates the matching file.
+- **Runtime class:** `general-purpose`; the session remembers it (`yolo
+  ls`, CLASS). It runs a standard Linux container with the capabilities the
+  shared home's FUSE mount needs. Its container is capped at 2 GiB of memory
+  on `d1-standard-2` even though the VM has 4 GB, and exceeding the cap
+  silently restarts the container.
+- **Images:** one per harness, pinned by digest in `image/images` (standard
+  `linux/amd64`). Rebuild with
+  `yolo build --backend datum HARNESS...` (the EC2 build box must be running);
+  it updates that file.
 - **Needs locally:** `datumctl` (logged in), `ssh` with a working
   `SSH_AUTH_SOCK` (on this host: `export SSH_AUTH_SOCK=~/.ssh/ssh_auth_sock`),
   `ssh-keygen`, `openssl`, `jq`, `xxd`, `base32`, and `dumbpipe` (falls back to
@@ -66,7 +64,7 @@ yolo rm work
 
 Keys live in **one** Datum Secret, `agent-providers`, which every session
 reads. `yolo new` lists its key names and wires each one in as a
-variable of the same name (the unikernel class has no `envFrom`). Values never
+variable of the same name. Values never
 pass through the client. Add any keys you use:
 
 ```sh
@@ -192,13 +190,10 @@ open.
 
 - Anything outside the shared home and `ws` workspaces (e.g. `nix shell`
   installs, `/tmp`) is lost when the instance goes.
-- Big nix closures don't fit. On unikernel, `/nix/store` is in RAM, and
-  `nix shell nixpkgs#ghc` (~2.9 GiB) panics the 2 GiB VM ("System is
-  deadlocked on memory"), which reboots it; ssh then reports "Bad packet
-  length". On general-purpose the store is on disk, but the container is
-  capped at 2 GiB and still restarts silently during the ghc fetch
-  (datum-cloud/compute#491); the `nix` evaluation alone holds ~560 MB. Only
-  `d1-standard-2` (2 GiB) exists so far.
+- Big nix closures don't fit. The store is on disk, but the container is
+  capped at 2 GiB and restarts silently during a large `nix shell` fetch
+  (`nix shell nixpkgs#ghc`, ~2.9 GiB; datum-cloud/compute#491); the `nix`
+  evaluation alone holds ~560 MB. Only `d1-standard-2` (2 GiB) exists so far.
 - `datumctl connect local` (the project-less Connect tunnel) would replace
   dumbpipe once it ships.
 - Spike 5B (an API call and a Bash tool call) still needs an API key.

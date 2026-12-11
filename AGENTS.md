@@ -63,8 +63,8 @@ drewr/zigutils):
 
 Not everything moves: the scripts inside the image (`image/init.sh`, `ws`,
 `agent-providers`, `nix-zsh-env`) stay POSIX sh. The image has no Zig
-toolchain, init is PID 1 on a unikernel whose execve does no PATH search, and
-on that class the whole image lives in RAM.
+toolchain and init is PID 1, so the in-image scripts use absolute paths
+throughout.
 
 ## Structure
 
@@ -103,10 +103,9 @@ Before committing:
 Image changes must evaluate for both systems
 (`nix eval --raw ./image#packages.x86_64-linux.claude.drvPath`, and
 `aarch64-linux`). Datum images are built on the EC2 build box, never locally.
-Rebuild every harness image for both classes after changing anything in
-`image/` (`yolo build HARNESS... --backend datum`, then again with
-`--class general-purpose`), and commit the new digests in `image/images` and
-`image/images-general-purpose` together with the change.
+Rebuild every harness image after changing anything in `image/`
+(`yolo build HARNESS... --backend datum`), and commit the new digests in
+`image/images` together with the change.
 
 ## Claude settings (podman backend)
 

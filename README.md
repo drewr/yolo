@@ -25,13 +25,13 @@ the session authorizes.
 
 | | podman | datum |
 | - | - | - |
-| Runs on | this machine, container `yolo-NAME` | Datum Compute, workload `yolo-NAME`, `us-east-1`; unikernel class, or `--class general-purpose` |
+| Runs on | this machine, container `yolo-NAME` | Datum Compute, workload `yolo-NAME`, `us-east-1`; general-purpose class |
 | Attach | `podman exec` | SSH over iroh, host key pinned; no inbound ports |
 | HOME | `~/.local/share/yolo/home` on the host, shared by podman sessions | a JuiceFS home shared by all Datum sessions |
 | Workspaces | `-v HOST:CONTAINER` at `new` | `ws clone/open/save/close` (repos in RAM, saved to the shared home) |
 | Provider keys | `~/.config/yolo/providers.env` (KEY=value, 0600) | the Datum Secret `agent-providers` |
 | SSH agent | relayed while attached; or an injected key (`YOLO_SSH_PRIVATE_KEY_FILE`, needed for podman on macOS) | forwarded while attached |
-| Images | `yolo/HARNESS:local`, built locally on first use on top of `yolo-base:local` | built on the EC2 build box, pinned in `image/images` (`image/images-general-purpose` for general-purpose) |
+| Images | `yolo/HARNESS:local`, built locally on first use on top of `yolo-base:local` | built on the EC2 build box, pinned in `image/images` |
 
 Choose the default backend with `YOLO_BACKEND=datum` (otherwise `podman`).
 Podman is the runtime, with colima or docker detected as fallbacks. An
@@ -101,7 +101,6 @@ pins. `yolo build --backend datum` needs `YOLO_REGISTRY`.
 ```sh
 yolo build claude                         # podman: yolo/claude:local
 yolo build claude codex --backend datum   # on the EC2 build box; updates image/images
-yolo build claude --backend datum --class general-purpose   # updates image/images-general-purpose
 nix flake update dotfiles --flake image   # follow newer dotfiles, then build
 ```
 
@@ -155,13 +154,13 @@ Each `YOLO_NAME` also reads the older `AGENT_SANDBOX_NAME`. A name marked
 | `YOLO_LOCATION` | `us-east-1` |
 | `YOLO_NETWORK` | `default` |
 | `YOLO_INSTANCE_TYPE` | `datumcloud/d1-standard-2` |
-| `YOLO_CLASS` | `unikernel` (or `general-purpose`) |
+| `YOLO_CLASS` | `general-purpose` (the only class) |
 | `YOLO_RELAY` | `https://use1-1.relay.n0.iroh.link./` |
 | `YOLO_HOME_SECRET` | `agent-home` |
 | `YOLO_PROVIDERS_SECRET` | `agent-providers` |
 | `YOLO_JFS_OPTS` | none; extra `juicefs mount` options |
 | `YOLO_IMAGE` | none; run this image instead of the pinned one |
-| `YOLO_IMAGES`, `YOLO_GP_IMAGES` | `$YOLO_ROOT/image/images`, `image/images-general-purpose` |
+| `YOLO_IMAGES` (was `YOLO_GP_IMAGES`) | `$YOLO_ROOT/image/images` |
 
 **Podman**
 

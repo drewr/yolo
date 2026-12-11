@@ -1,8 +1,5 @@
-//! Image builds (datum): on the EC2 build box, over iroh.
-//!
-//! unikernel (default): `datumctl compute build` against the box's BuildKit,
-//! pinned in image/images. general-purpose: a standard linux/amd64 image via
-//! buildctl, pinned in image/images-general-purpose and pushed with your
+//! Image builds (datum): a standard linux/amd64 image via buildctl on the
+//! EC2 build box, over iroh. Pinned in image/images and pushed with your
 //! registry login (~/.docker/config.json). Images go to $YOLO_REGISTRY (no
 //! default). With $YOLO_DOTFILES (a flake reference to your dotfiles), the
 //! images carry their zsh config, and llm-agents and nixpkgs are pinned to
@@ -24,32 +21,16 @@ const Ctx = util.Ctx;
 // Pure
 // ---------------------------------------------------------------------------
 
-/// Every REPO@sha256:HEX in a build log, in order.
-pub fn digestRefs(allocator: mem.Allocator, repo: []const u8, out: []const u8) ![]const []const u8 {
-    const pre = try std.fmt.allocPrint(allocator, "{s}@sha256:", .{repo});
-    var refs: std.ArrayList([]const u8) = .empty;
-    var i: usize = 0;
-    while (mem.indexOfPos(u8, out, i, pre)) |at| {
-        const hex_start = at + pre.len;
-        var end = hex_start;
-        while (end < out.len and std.ascii.isHex(out[end])) end += 1;
-        try refs.append(allocator, out[at..end]);
-        i = at + pre.len;
-    }
-    return refs.items;
-}
-
-/// The last REPO@sha256:... in a build log (`lastDigestRef`).
-pub fn lastDigestRef(allocator: mem.Allocator, repo: []const u8, out: []const u8) ?[]const u8 {
-    const refs = digestRefs(allocator, repo, out) catch return null;
-    return if (refs.len == 0) null else refs[refs.len - 1];
-}
-
-/// HARNESS's line in an images file (`pinImage`): the header when there is no
+/// HARNESS's line in the images file (`pinImage`): the header when there is no
 /// file yet, every other harness's line kept, HARNESS last and padded so the
 /// image reference starts in column 11.
-pub fn pinImageText(allocator: mem.Allocator, old: ?[]const u8, cls: []const u8, h: []const u8, ref: []const u8) ![]u8 {
-    const header = try std.fmt.allocPrint(allocator, "# One pinned image per harness for the {s} class (yolo build HARNESS --backend datum --class {s}).", .{ cls, cls });
+pub fn pinImageText(allocator: mem.Allocator, old: ?[]const u8, h: []const u8, ref: []const u8) ![]u8 {
+    const header =
+        \\# One pinned image per harness (linux/amd64), used by the datum backend:
+        \\# yolo new NAME --backend datum --agent HARNESS.
+        \\# Rebuild on the EC2 build box with: yolo build HARNESS --backend datum
+        \\# (rewrites that harness's line).
+    ;
     var out: std.ArrayList(u8) = .empty;
     if (old) |text| {
         var it = mem.splitScalar(u8, text, '\n');
@@ -109,26 +90,18 @@ pub fn short(rev: []const u8) []const u8 {
     return rev[0..@min(rev.len, 7)];
 }
 
-/// The image name and tag for a class.
-pub fn imageTag(allocator: mem.Allocator, registry: []const u8, h: []const u8, cls: []const u8) ![]const u8 {
-    const tag = if (mem.eql(u8, cls, "general-purpose")) "gp-dev" else "dev";
-    return std.fmt.allocPrint(allocator, "{s}/agent-{s}:{s}", .{ registry, h, tag });
+/// The image name and tag for a push.
+pub fn imageTag(allocator: mem.Allocator, registry: []const u8, h: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(allocator, "{s}/agent-{s}:dev", .{ registry, h });
 }
 
 // ---------------------------------------------------------------------------
 // IO boundary — everything below does IO
 // ---------------------------------------------------------------------------
 
-fn imagesPath(ctx: Ctx, root: []const u8, cls: []const u8) []const u8 {
-    return if (mem.eql(u8, cls, "general-purpose"))
-        util.join(ctx, &.{ root, "image/images-general-purpose" })
-    else
-        util.join(ctx, &.{ root, "image/images" });
-}
-
-fn pinImage(ctx: Ctx, file: []const u8, cls: []const u8, h: []const u8, ref: []const u8) void {
+fn pinImage(ctx: Ctx, file: []const u8, h: []const u8, ref: []const u8) void {
     const old = if (util.exists(ctx, file)) util.readFileMaybe(ctx, file) else null;
-    const text = pinImageText(ctx.arena, old, cls, h, ref) catch util.die("out of memory");
+    const text = pinImageText(ctx.arena, old, h, ref) catch util.die("out of memory");
     util.writeFileOrDie(ctx, file, text);
 }
 
@@ -210,9 +183,9 @@ pub fn syncPins(ctx: Ctx, root: []const u8) u8 {
 /// `yolo build HARNESS... --backend datum` (`buildDatum`).
 pub fn buildDatum(ctx: Ctx, root: []const u8, cls: []const u8, hs: []const []const u8) u8 {
     main.needCheckout(root, "yolo build --backend datum");
-    if (!mem.eql(u8, cls, "unikernel") and !mem.eql(u8, cls, "general-purpose"))
-        util.dief("unknown class '{s}' (unikernel or general-purpose)", .{cls});
-    const images = imagesPath(ctx, root, cls);
+    if (!mem.eql(u8, cls, "general-purpose"))
+        util.dief("unknown class '{s}' (general-purpose)", .{cls});
+    const images = util.join(ctx, &.{ root, "image/images" });
     const state = util.join(ctx, &.{ util.stateHome(ctx), "agent-sandbox-build" });
     const registry = ctx.optLegacy("REGISTRY", "AGENT_IMAGE_REGISTRY") orelse
         util.die("set YOLO_REGISTRY to the registry images are pushed to, e.g. ghcr.io/NAME (in the environment or ~/.config/yolo/yolo.conf)");
@@ -269,7 +242,7 @@ fn runBuilds(
     for (hs) |h| {
         const log_path = util.join(ctx, &.{ state, "logs", std.fmt.allocPrint(ctx.arena, "build-{s}-{s}.log", .{ h, cls }) catch "" });
         const meta_path = util.join(ctx, &.{ state, "logs", std.fmt.allocPrint(ctx.arena, "build-{s}-{s}.json", .{ h, cls }) catch "" });
-        const image = imageTag(ctx.arena, registry, h, cls) catch "";
+        const image = imageTag(ctx.arena, registry, h) catch "";
         const repo = std.fmt.allocPrint(ctx.arena, "{s}/agent-{s}", .{ registry, h }) catch "";
         const t0 = util.monoNow(ctx);
         util.removeTree(ctx, meta_path);
@@ -278,44 +251,35 @@ fn runBuilds(
             util.dief("can't write {s}: {t}", .{ log_path, e });
         defer log_file.close(ctx.io);
 
-        const gp = mem.eql(u8, cls, "general-purpose");
         var argv: std.ArrayList([]const u8) = .empty;
-        if (gp) {
-            argv.appendSlice(ctx.arena, &.{
-                "buildctl",                                "--addr",               buildkit,
-                "build",                                   "--progress",           "plain",
-                "--frontend",                              "dockerfile.v0",        "--local",
-                util.join(ctx, &.{ "context=", ctx_dir }), "--local",              util.join(ctx, &.{ "dockerfile=", ctx_dir }),
-                "--opt",                                   "platform=linux/amd64",
-            }) catch util.die("out of memory");
-            for (buildArgs(ctx, h)) |a| {
-                argv.appendSlice(ctx.arena, &.{ "--opt", std.fmt.allocPrint(ctx.arena, "build-arg:{s}", .{a}) catch "" }) catch util.die("out of memory");
-            }
-            argv.appendSlice(ctx.arena, &.{
-                "--output",        std.fmt.allocPrint(ctx.arena, "type=image,name={s},push=true", .{image}) catch "",
-                "--metadata-file", meta_path,
-            }) catch util.die("out of memory");
-        } else {
-            argv.appendSlice(ctx.arena, &.{
-                "datumctl", "compute", "build", "--analyze", "--push", "--buildkit-host", buildkit, "-o", image,
-            }) catch util.die("out of memory");
-            for (buildArgs(ctx, h)) |a| argv.appendSlice(ctx.arena, &.{ "--build-arg", a }) catch util.die("out of memory");
-            argv.append(ctx.arena, ctx_dir) catch util.die("out of memory");
+        argv.appendSlice(ctx.arena, &.{
+            "buildctl",                                "--addr",               buildkit,
+            "build",                                   "--progress",           "plain",
+            "--frontend",                              "dockerfile.v0",        "--local",
+            util.join(ctx, &.{ "context=", ctx_dir }), "--local",              util.join(ctx, &.{ "dockerfile=", ctx_dir }),
+            "--opt",                                   "platform=linux/amd64",
+        }) catch util.die("out of memory");
+        for (buildArgs(ctx, h)) |a| {
+            argv.appendSlice(ctx.arena, &.{ "--opt", std.fmt.allocPrint(ctx.arena, "build-arg:{s}", .{a}) catch "" }) catch util.die("out of memory");
         }
+        argv.appendSlice(ctx.arena, &.{
+            "--output",        std.fmt.allocPrint(ctx.arena, "type=image,name={s},push=true", .{image}) catch "",
+            "--metadata-file", meta_path,
+        }) catch util.die("out of memory");
         const code = util.logged(ctx, log_file, argv.items);
 
         const out = util.readFileMaybe(ctx, log_path) orelse "";
-        const ref: ?[]const u8 = if (code != 0) null else if (mem.eql(u8, cls, "general-purpose")) blk: {
+        const ref: ?[]const u8 = if (code != 0) null else blk: {
             const m = util.readFileMaybe(ctx, meta_path) orelse break :blk null;
             const v = json.parse(ctx.arena, m) orelse break :blk null;
             const digest = json.str(&.{"containerimage.digest"}, v);
             if (digest.len == 0) break :blk null;
             break :blk std.fmt.allocPrint(ctx.arena, "{s}@{s}", .{ repo, digest }) catch null;
-        } else lastDigestRef(ctx.arena, repo, out);
+        };
 
         const secs = util.secondsSince(ctx, t0);
         if (ref) |r| {
-            pinImage(ctx, images, cls, h, r);
+            pinImage(ctx, images, h, r);
             util.sayf("{s}: {s} ({d}s)", .{ h, r, secs });
         } else {
             failures += 1;
@@ -363,45 +327,27 @@ fn containsError(line: []const u8) bool {
 
 const testing = std.testing;
 
-test "lastDigestRef takes the last pinned reference" {
-    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena_state.deinit();
-    const a = arena_state.allocator();
-    const out =
-        \\
-        \\#4 exporting to image ref=ghcr.io/example/agent-claude@sha256:aaaa1111
-        \\#5 exporting to image ref=ghcr.io/example/agent-claude@sha256:bbbb2222 done
-    ;
-    try testing.expectEqualStrings(
-        "ghcr.io/example/agent-claude@sha256:bbbb2222",
-        lastDigestRef(a, "ghcr.io/example/agent-claude", out).?,
-    );
-}
-
-test "lastDigestRef ignores other repos and plain hex" {
-    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena_state.deinit();
-    const a = arena_state.allocator();
-    const out = "ghcr.io/other/agent-claude@sha256:deadbeef\nnothing here\n";
-    try testing.expect(lastDigestRef(a, "ghcr.io/example/agent-claude", out) == null);
-    try testing.expect(lastDigestRef(a, "x", "") == null);
-}
-
 test "pinImage writes a header, then replaces one harness's line" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const first = try pinImageText(a, null, "unikernel", "claude", "ghcr.io/example/agent-claude@sha256:aa");
+    const first = try pinImageText(a, null, "claude", "ghcr.io/example/agent-claude@sha256:aa");
     try testing.expectEqualStrings(
-        \\# One pinned image per harness for the unikernel class (yolo build HARNESS --backend datum --class unikernel).
+        \\# One pinned image per harness (linux/amd64), used by the datum backend:
+        \\# yolo new NAME --backend datum --agent HARNESS.
+        \\# Rebuild on the EC2 build box with: yolo build HARNESS --backend datum
+        \\# (rewrites that harness's line).
         \\claude    ghcr.io/example/agent-claude@sha256:aa
         \\
     , first);
 
-    const two = try pinImageText(a, first, "unikernel", "pi", "ghcr.io/example/agent-pi@sha256:bb");
-    const three = try pinImageText(a, two, "unikernel", "claude", "ghcr.io/example/agent-claude@sha256:cc");
+    const two = try pinImageText(a, first, "pi", "ghcr.io/example/agent-pi@sha256:bb");
+    const three = try pinImageText(a, two, "claude", "ghcr.io/example/agent-claude@sha256:cc");
     try testing.expectEqualStrings(
-        \\# One pinned image per harness for the unikernel class (yolo build HARNESS --backend datum --class unikernel).
+        \\# One pinned image per harness (linux/amd64), used by the datum backend:
+        \\# yolo new NAME --backend datum --agent HARNESS.
+        \\# Rebuild on the EC2 build box with: yolo build HARNESS --backend datum
+        \\# (rewrites that harness's line).
         \\pi        ghcr.io/example/agent-pi@sha256:bb
         \\claude    ghcr.io/example/agent-claude@sha256:cc
         \\

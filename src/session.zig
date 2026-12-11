@@ -8,7 +8,7 @@ const Ctx = util.Ctx;
 
 pub const harnesses = [_][]const u8{ "claude", "gemini", "codex", "opencode", "pi", "jump" };
 
-pub const classes = [_][]const u8{ "unikernel", "general-purpose" };
+pub const classes = [_][]const u8{"general-purpose"};
 
 /// Datum names a session's Workload and Secret PREFIX-NAME. New sessions are
 /// yolo-NAME; agent-NAME is how they were named before, and still works.

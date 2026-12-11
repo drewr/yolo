@@ -22,15 +22,14 @@ const mem = std.mem;
 pub const default_relay = "https://use1-1.relay.n0.iroh.link./";
 
 pub const Datum = struct {
-    images: []const u8, // unikernel images, one per harness
-    gp_images: []const u8, // general-purpose (standard OCI) images
+    images: []const u8, // one pinned image per harness (linux/amd64), from image/images
     user: []const u8, // login user in the sandbox; root also works
     forward_agent: bool, // forward the local agent while connected, for git over SSH
     pull_secret: ?[]const u8, // image pull Secret; none when the images are public
     location: []const u8,
     network: []const u8,
     instance_type: []const u8,
-    cls: []const u8, // unikernel, or general-purpose
+    cls: []const u8, // always general-purpose
     relay: []const u8, // the relay instances have chosen in every run so far
     home_secret: []const u8,
     providers_secret: []const u8,
@@ -167,15 +166,14 @@ pub fn config(ctx: Ctx, root: []const u8) Datum {
     useDatumSession(ctx);
     const pull_secret = ctx.optLegacy("DATUM_PULL_SECRET", "YOLO_PULL_SECRET") orelse "";
     return Datum{
-        .images = ctx.opt("IMAGES", util.join(ctx, &.{ root, "image/images" })),
-        .gp_images = ctx.opt("GP_IMAGES", util.join(ctx, &.{ root, "image/images-general-purpose" })),
+        .images = ctx.optLegacy("IMAGES", "GP_IMAGES") orelse util.join(ctx, &.{ root, "image/images" }),
         .user = util.loginUser(ctx),
         .forward_agent = mem.eql(u8, ctx.opt("FORWARD_AGENT", "1"), "1"),
         .pull_secret = if (pull_secret.len != 0) pull_secret else null,
         .location = ctx.opt("LOCATION", "us-east-1"),
         .network = ctx.opt("NETWORK", "default"),
         .instance_type = ctx.opt("INSTANCE_TYPE", "datumcloud/d1-standard-2"),
-        .cls = ctx.opt("CLASS", "unikernel"),
+        .cls = ctx.opt("CLASS", "general-purpose"),
         .relay = ctx.opt("RELAY", default_relay),
         .home_secret = ctx.opt("HOME_SECRET", "agent-home"),
         .providers_secret = ctx.opt("PROVIDERS_SECRET", "agent-providers"),
@@ -263,7 +261,7 @@ pub fn datumNew(ctx: Ctx, d: Datum, name: []const u8, harness: []const u8, opts0
             util.dief("datum: unknown option {s}", .{opts0[i]});
         }
     }
-    if (!session.isClass(cls)) util.dief("datum: unknown class '{s}' (unikernel or general-purpose)", .{cls});
+    if (!session.isClass(cls)) util.dief("datum: unknown class '{s}' (general-purpose)", .{cls});
     if (key) |k| {
         if (!util.isReadable(ctx, k)) util.dief("datum: cannot read {s}", .{k});
     }
@@ -275,12 +273,12 @@ pub fn datumNew(ctx: Ctx, d: Datum, name: []const u8, harness: []const u8, opts0
     }
     const home = want_home and home_ok;
 
-    const images = if (mem.eql(u8, cls, "general-purpose")) d.gp_images else d.images;
+    const images = d.images;
     const image_env = ctx.opt("IMAGE", "");
     const image = if (image_env.len != 0) image_env else blk: {
         const found = lookupImage(ctx, images, harness) orelse util.dief(
-            "no {s} image for harness '{s}' in {s} (yolo build {s} --backend datum --class {s})",
-            .{ cls, harness, images, harness, cls },
+            "no general-purpose image for harness '{s}' in {s} (yolo build {s} --backend datum)",
+            .{ harness, images, harness },
         );
         break :blk found;
     };
@@ -824,7 +822,7 @@ pub fn adopt(ctx: Ctx, check_keys: bool, name: []const u8) AdoptError!bool {
     };
     const cls = blk: {
         const c = json.str(&.{ "spec", "template", "spec", "runtime", "class" }, w);
-        break :blk if (c.len == 0) "unikernel" else c;
+        break :blk if (c.len == 0) "general-purpose" else c;
     };
     const relay = ctx.opt("RELAY", default_relay);
 
@@ -1040,14 +1038,13 @@ pub fn renderWorkload(allocator: mem.Allocator, d: Datum, in: WorkloadInput) []c
         \\              image: {s}
         \\
     , .{in.image}) catch {};
-    if (mem.eql(u8, in.cls, "general-purpose")) {
-        out.appendSlice(allocator,
-            \\              securityContext:
-            \\                capabilities:
-            \\                  add: [SYS_ADMIN, MKNOD, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT]
-            \\
-        ) catch {};
-    }
+    // JuiceFS mounts need these; the general-purpose class runs a standard kernel.
+    out.appendSlice(allocator,
+        \\              securityContext:
+        \\                capabilities:
+        \\                  add: [SYS_ADMIN, MKNOD, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT]
+        \\
+    ) catch {};
     out.appendSlice(allocator, "              env:\n") catch {};
     value(allocator, &out, "YOLO_MODE", "datum");
     value(allocator, &out, "YOLO_USER", show(allocator, d.user));
@@ -1145,14 +1142,13 @@ const testing = std.testing;
 fn testDatum(pull_secret: ?[]const u8) Datum {
     return .{
         .images = "images",
-        .gp_images = "images-gp",
         .user = "someone",
         .forward_agent = true,
         .pull_secret = pull_secret,
         .location = "us-east-1",
         .network = "default",
         .instance_type = "datumcloud/d1-standard-2",
-        .cls = "unikernel",
+        .cls = "general-purpose",
         .relay = default_relay,
         .home_secret = "agent-home",
         .providers_secret = "agent-providers",
@@ -1164,7 +1160,7 @@ const test_input: WorkloadInput = .{
     .workload = "yolo-foo",
     .name = "foo",
     .harness = "claude",
-    .cls = "unikernel",
+    .cls = "general-purpose",
     .image = "ghcr.io/example/agent-claude@sha256:aa",
     .endpoint_dns = "x.example",
     .provider_keys = &.{},

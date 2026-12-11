@@ -113,7 +113,7 @@ pub const usage =
     \\  yolo rm NAME                      save workspaces, then delete the session
     \\  yolo build HARNESS... [--backend podman|datum] [--class CLASS]
     \\                                    build images (datum: on the EC2 build box,
-    \\                                    for --class unikernel or general-purpose)
+    \\                                    general-purpose)
     \\  yolo sync-pins                    pin image/flake.lock to the dotfiles' revisions
     \\  yolo version                      which yolo this is (compiled build, or the checkout's commit)
     \\  yolo infra buildbox|meta CMD      the EC2 build box and the shared home's metadata host:
@@ -133,8 +133,7 @@ pub const usage =
     \\  datum   --key PUBKEY_FILE         authorize this key instead of the agent's
     \\          --no-home                 private, ephemeral HOME, not the shared home
     \\          --home                    the shared home (default, except for jump)
-    \\          --class unikernel|general-purpose
-    \\                                    runtime class (default $YOLO_CLASS, else unikernel)
+    \\          --class general-purpose   runtime class (the only one)
     \\Session state lives in $YOLO_STATE (~/.local/state/yolo/sessions). Settings come
     \\from the environment, else ~/.config/yolo/yolo.conf (KEY=VALUE lines); see the
     \\README's Configuration section.
@@ -351,7 +350,7 @@ fn cmdBuild(ctx: Ctx, root: []const u8, rest: []const []const u8) u8 {
     for (hs.items) |h| session.checkHarness(h);
     if (hs.items.len == 0) util.die("usage: yolo build HARNESS... [--backend podman|datum] [--class CLASS]");
     if (std.mem.eql(u8, backend, "datum")) {
-        const c = cls orelse "unikernel";
+        const c = cls orelse "general-purpose";
         return datum.buildDatum(ctx, root, c, hs.items);
     }
     if (localBackend(backend)) {
