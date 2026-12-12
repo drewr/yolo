@@ -2,13 +2,13 @@
 
 `yolo new NAME --backend datum` spawns an agent session on Datum Compute (`general-purpose` class) and
 connects to it by SSH over iroh. Each session runs **one** harness from the
-dotfiles, in its own image: `claude` (default), `gemini`, `codex`, `opencode`
-or `pi`. There is no inbound port, no Connect
+dotfiles, in its own image: `claude` (default; the only harness pinned in
+`image/images`). The other harnesses' definitions stay in the flake but
+aren't built or pinned. There is no inbound port, no Connect
 gateway, and no login or project on the iroh side.
 
 ```sh
 yolo new work            # about 10 s to a working SSH session (claude)
-yolo new oc --agent opencode
 yolo attach work            # interactive shell; then run `claude`
 yolo attach work -- claude  # or straight into a harness
 yolo ls

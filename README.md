@@ -1,8 +1,7 @@
 # yolo
 
 Run coding agents in named, isolated sessions, either locally (Podman) or
-on [Datum Compute](https://datum.net). Each session runs one
-harness's image: `claude` (default), `gemini`, `codex`, `opencode` or `pi`.
+on [Datum Compute](https://datum.net). Each session runs one harness's image: `claude`.
 
 ```sh
 yolo new work -v ~/src/app:/work/app       # local container (podman backend)
@@ -101,7 +100,9 @@ The same image and init run on both backends:
 ## Images
 
 `image/flake.nix` builds one rootfs per harness from Nix: the harness from
-llm-agents.nix plus a shared base. With `YOLO_DOTFILES` set to a flake
+llm-agents.nix plus a shared base. Only `claude` is pinned in `image/images`
+and rebuilt; the other harnesses' definitions stay in the flake but are not
+built or pinned. With `YOLO_DOTFILES` set to a flake
 reference for your dotfiles (for example `github:OWNER/dotfiles`), the
 llm-agents and nixpkgs revisions follow them through the flake's `dotfiles`
 input (`yolo sync-pins`, run by every Datum build), and so does the zsh config
@@ -110,7 +111,7 @@ pins. `yolo build --backend datum` needs `YOLO_REGISTRY`.
 
 ```sh
 yolo build claude                         # podman: yolo/claude:local
-yolo build claude codex --backend datum   # on the EC2 build box; updates image/images
+yolo build claude --backend datum   # on the EC2 build box; updates image/images
 nix flake update dotfiles --flake image   # follow newer dotfiles, then build
 ```
 
@@ -147,7 +148,7 @@ Each `YOLO_NAME` also reads the older `AGENT_SANDBOX_NAME`. A name marked
 | `YOLO_ROOT` | the source built into yolo; a checkout for `image/` |
 | `YOLO_STATE` | `~/.local/state/yolo/sessions` |
 | `YOLO_BACKEND` | `podman` |
-| `YOLO_AGENT` | `claude` (`claude`, `gemini`, `codex`, `opencode`, `pi`) |
+| `YOLO_AGENT` | `claude` (the only harness pinned in `image/images`) |
 | `YOLO_USER` | your local user (`$USER`); the login user in sessions |
 | `YOLO_FORWARD_AGENT` | `1`; `0` stops forwarding the SSH agent |
 

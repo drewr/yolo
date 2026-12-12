@@ -103,9 +103,12 @@ Before committing:
 Image changes must evaluate for both systems
 (`nix eval --raw ./image#packages.x86_64-linux.claude.drvPath`, and
 `aarch64-linux`). Datum images are built on the EC2 build box, never locally.
-Rebuild every harness image after changing anything in `image/`
-(`yolo build HARNESS... --backend datum`), and commit the new digests in
-`image/images` together with the change.
+Only the claude image is pinned in `image/images`; the other harnesses'
+definitions stay in the flake but are not built. Rebuild it after changing
+anything in `image/` (`yolo build claude --backend datum`), and commit the
+new digest in `image/images` together with the change. The jump image is
+rebuilt the same way (`yolo build jump --backend datum`); its pin goes in
+`image/images` once built.
 
 ## Claude settings (podman backend)
 

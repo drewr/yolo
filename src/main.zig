@@ -1,6 +1,6 @@
 //! yolo: run coding agents in named, isolated sessions, locally (podman) or
-//! on Datum Compute. Each session runs one harness's image: claude
-//! (default), gemini, codex, opencode or pi. `yolo help` lists the commands.
+//! on Datum Compute. Each session runs claude's image (it's the only one
+//! pinned in `image/images`). `yolo help` lists the commands.
 //!
 //! Session state lives in $YOLO_STATE (~/.local/state/yolo/sessions/NAME): at
 //! least `backend` and `harness`, plus each backend's own files (keys,
@@ -102,8 +102,8 @@ pub fn sessionBackend(ctx: Ctx, root: []const u8, name: []const u8) Backend {
 
 pub const usage =
     \\yolo: run coding agents in named, isolated sessions, locally (podman) or
-    \\on Datum Compute. Each session runs one harness's image: claude
-    \\(default), gemini, codex, opencode or pi.
+    \\on Datum Compute. Each session runs claude's image (the only one
+    \\pinned in `image/images`).
     \\
     \\  yolo new NAME [--backend podman|datum] [--agent HARNESS] [backend options]
     \\                                    create a session and wait until it's ready
