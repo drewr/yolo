@@ -165,12 +165,25 @@
       # init starts for a sandbox with a broker (yolo-broker rides along).
       # Keep this set (and its order) stable: the pinned Datum images in
       # image/images were built from exactly these store paths.
-      base = [ rtk yoloBroker dumbpipe ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix dropbear juicefs rsync tmux ]);
+      # The on-demand installer for t3 and tailscale (setup-runtime): post-
+      # deploy install, nothing of them ships in the image beyond this script.
+      setupRuntime = pkgs.runCommand "setup-runtime" { } ''
+        mkdir -p $out/bin
+        cp ${./setup-runtime} $out/bin/setup-runtime
+        chmod 0555 $out/bin/setup-runtime
+      '';
+      # The nix glibc and libstdc++/libgcc_s the t3 runtime links against.
+      ccLib = pkgs.stdenv.cc.cc.lib;
+      base = [ rtk yoloBroker dumbpipe ]
+        ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix dropbear juicefs rsync tmux ])
+        ++ [ setupRuntime ];
       # The local podman backend never runs the datum-only tools (init only
       # uses dropbear/dumbpipe/juicefs/the broker in datum mode, only `ws`
       # uses rsync, and tmux is for the jump boxes), so the local base is
       # just the shared tools.
-      sharedBase = [ rtk ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix ]);
+      sharedBase = [ rtk ]
+        ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix ])
+        ++ [ setupRuntime ];
       # The jump box: no agent harness, nix, juicefs or rtk. It holds keys in one
       # persistent ssh-agent that `jump setup` starts; a client logs in without
       # forwarding its agent, and logins, tmux and held connections all use that
@@ -189,7 +202,9 @@
       '';
       # The jump image also runs the broker and its tokenizer (on 127.0.0.1:8080).
       jumpTools = [ yolo.packages.${system}.yolo datumctl datumctl-compute jumpScript yoloBroker tokenizer ]
-        ++ [ dumbpipe pkgs.pigeons ] ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils curl jq dropbear tmux ]);
+        ++ [ dumbpipe pkgs.pigeons ]
+        ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils curl jq dropbear tmux ])
+        ++ [ setupRuntime ];
 
       # Only the locale the dotfiles' zshenv asks for (LC_ALL=en_US.UTF-8).
       locales = pkgs.glibcLocales.override { allLocales = false; locales = [ "en_US.UTF-8/UTF-8" ]; };
@@ -241,7 +256,9 @@
       # `dotfilesBin` adds the dotfiles' d/bin scripts (they need zsh, bash,
       # sh and perl); it stays off for datum.
       mkRootfs = { name, tools, dotfilesBin ? false }: let
-        closure = pkgs.closureInfo { rootPaths = tools ++ [ pkgs.cacert locales ]; };
+        # ccLib rides along in the closure (no bin/ of its own); setup-runtime
+        # points t3 at it via SETUP_RUNTIME_CC_LIB in /etc/agent/env.static.
+        closure = pkgs.closureInfo { rootPaths = tools ++ [ pkgs.cacert locales ccLib ]; };
       in pkgs.runCommand "agent-rootfs-${name}" { } ''
         R=$out
         mkdir -p $R/bin $R/etc/ssl/certs $R/root $R/tmp $R/run $R/nix/store $R/etc/agent
@@ -285,6 +302,13 @@
         cp ${nixRegistry} $R/etc/nix/registry.json
         # Static parts of the login environment; init adds the session's.
         echo 'export LOCALE_ARCHIVE=${locales}/lib/locale/locale-archive' > $R/etc/agent/env.static
+        # nix glibc and libstdc++/libgcc_s for setup-runtime's t3 install:
+        # the t3 wrapper puts them on LD_LIBRARY_PATH.
+        echo 'export SETUP_RUNTIME_LIBC=${pkgs.glibc}' >> $R/etc/agent/env.static
+        echo 'export SETUP_RUNTIME_CC_LIB=${ccLib}' >> $R/etc/agent/env.static
+        # The t3 runtime is a prebuilt ELF expecting the FHS loader.
+        mkdir -p $R/lib64
+        ln -sf ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 $R/lib64/ld-linux-x86-64.so.2
         ${pkgs.lib.optionalString hasZsh "cp -r ${dotfilesZsh} $R/etc/agent/zsh"}
         # Claude settings that seed a local (podman backend) home; see init.sh.
         cp -r ${./claude} $R/etc/agent/claude

@@ -1,0 +1,236 @@
+#!/bin/sh
+# setup-runtime — install t3 and tailscale on a deployed session, on demand.
+#
+#   setup-runtime all [AUTHKEY]        tailscale first, then t3
+#   setup-runtime tailscale [AUTHKEY]  the tailscale client, joined to your tailnet
+#   setup-runtime t3                   the t3 runtime, with `t3 serve` supervised
+#
+# Nothing here is in the image except this script and the nix glibc/libstdc++
+# paths it uses (SETUP_RUNTIME_LIBC and SETUP_RUNTIME_CC_LIB, from
+# /etc/agent/env). Everything else lands under $HOME/.local:
+#   $HOME/.local/bin/{tailscale,tailscaled,t3}
+#   $HOME/.local/share/tailscale, .../t3, .../t3-data
+#   $HOME/.local/state/{tailscale,t3-serve.log}
+#
+# Both are upstream release builds, verified against their published SHA256
+# before they run. The t3 runtime is a self-contained ELF that links against
+# the nix glibc (via the image's /lib64/ld-linux-x86-64.so.2) and nix's
+# libstdc++/libgcc_s (via LD_LIBRARY_PATH in its wrapper).
+#
+# tailscale: the daemon always runs in userspace-networking, which covers
+# everything this script does (tailnet traffic and `tailscale serve`); no
+# NET_ADMIN is needed. SETUP_RUNTIME_TUN=1 selects TUN mode for hosts with
+# CAP_NET_ADMIN and /dev/net/tun. The auth key comes from, in order: the
+# AUTHKEY argument, stdin (when piped), the box's Config (tailscale-authkey;
+# jump boxes only), or a prompt. `yolo cfg put --secret tailscale-authkey < KEY`
+# seeds a jump box's Config.
+#
+# t3 serve is supervised in the background (restarts on exit), exposed on the
+# tailnet with `t3 serve --tailscale-serve` when tailscale is up. Pair a
+# client with: t3 pair --tailscale
+#
+# Remove everything with:
+#   rm -rf $HOME/.local/bin/t3 $HOME/.local/bin/tailscale* \
+#          $HOME/.local/share/t3* $HOME/.local/share/tailscale \
+#          $HOME/.local/state/tailscale $HOME/.local/state/t3-serve.log
+set -u
+
+T3_VERSION=0.1.15
+T3_SHA256_X86_64=ea80913cdfb6c823614cac110dc86b32dc7a9fb3369cedacea029ef08414e7a4
+T3_SHA256_AARCH64=e7dc5bb8d5fd0059fbca314810fd12e5e42b65f4222514059e6cd1b8c4670015
+TS_VERSION=1.106.4
+TS_SHA256_AMD64=b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1
+TS_SHA256_ARM64=60f9338104b1fef6cb1a9bfc2343ada46af245f31ec725851df267b8fa4d987d
+
+LOCAL=$HOME/.local
+BINDIR=$LOCAL/bin
+SHARE=$LOCAL/share
+STATE=$LOCAL/state
+TS_SOCK=$STATE/tailscale/tailscaled.sock
+
+die() { echo "setup-runtime: $*" >&2; exit 1; }
+
+# /etc/agent/env (and the login shell) carries the nix library paths for the
+# t3 binary. Fall back to parsing env.static for shells that missed them.
+libdirs() {
+  if [ -n "${SETUP_RUNTIME_LIB_DIRS:-}" ]; then
+    printf '%s\n' "$SETUP_RUNTIME_LIB_DIRS"
+    return 0
+  fi
+  libc=${SETUP_RUNTIME_LIBC:-}; cc=${SETUP_RUNTIME_CC_LIB:-}
+  if [ -z "$libc" ] || [ -z "$cc" ]; then
+    libc=$(sed -n 's/^export SETUP_RUNTIME_LIBC=//p' /etc/agent/env.static 2>/dev/null | head -1)
+    cc=$(sed -n 's/^export SETUP_RUNTIME_CC_LIB=//p' /etc/agent/env.static 2>/dev/null | head -1)
+  fi
+  [ -n "$libc" ] && [ -n "$cc" ] || return 1
+  printf '%s\n' "$libc/lib:$cc/lib"
+}
+
+arch() {
+  case $(uname -m) in
+    x86_64|amd64) echo x86_64 ;;
+    aarch64|arm64) echo aarch64 ;;
+    *) die "unsupported architecture: $(uname -m)" ;;
+  esac
+}
+
+pkg_dir() { # NAME
+  rm -rf "${SHARE:?}/$1" || die "can't reset $SHARE/$1"
+  mkdir -p "$SHARE/$1" "$BINDIR" || die "can't make $LOCAL directories"
+}
+
+fetch_verified() { # URL EXPECTED_SHA256 DEST
+  curl -fSL --retry 3 --retry-delay 2 -o "$3" "$1" || die "download failed: $1"
+  printf '%s  %s\n' "$2" "$3" | sha256sum -c - >/dev/null 2>&1 \
+    || die "checksum mismatch for $3 (refusing to install)"
+}
+
+# Extract a tarball whose single top-level directory holds the package.
+extract_pkg() { # TARBALL DEST
+  tb=$1; dest=$2
+  d=$STATE/.extract.$$
+  mkdir -p "$STATE" "$d" || die "can't make $d"
+  tar -xzf "$tb" -C "$d" || die "extracting $tb failed"
+  top=$(find "$d" -mindepth 1 -maxdepth 1 -type d -exec basename {} \;)
+  if [ "$(find "$d" -mindepth 1 -maxdepth 1 | wc -l)" != 1 ] || [ ! -d "$d/$top" ]; then
+    die "unexpected tarball layout in $tb"
+  fi
+  cp -a "$d/$top/." "$dest/" || die "copying $tb into $dest failed"
+  rm -rf "$d"
+}
+
+start_t3() { # LIBDIRS
+  libs=$1
+  if pgrep -f 'serve --no-browser' >/dev/null 2>&1; then
+    echo "setup-runtime: t3 serve already running"
+    return 0
+  fi
+  ts_serve=
+  if [ -S "$TS_SOCK" ]; then
+    ts_serve=--tailscale-serve
+  fi
+  mkdir -p "$STATE" "$SHARE/t3-data"
+  cat > "$SHARE/t3/serve.sh" <<EOF
+#!/bin/sh
+while :; do
+  env LD_LIBRARY_PATH='$libs' "$SHARE/t3/t3" serve --no-browser $ts_serve \\
+    --base-dir "$SHARE/t3-data" >> "$STATE/t3-serve.log" 2>&1
+  sleep 2
+done
+EOF
+  chmod 755 "$SHARE/t3/serve.sh"
+  nohup "$SHARE/t3/serve.sh" >/dev/null 2>&1 &
+  echo "setup-runtime: t3 serve supervised; log $STATE/t3-serve.log"
+  if [ -z "$ts_serve" ]; then
+    echo "setup-runtime: tailscale isn't up; run 'setup-runtime tailscale' then restart t3 serve"
+  fi
+  echo "setup-runtime: pair a client with: $BINDIR/t3 pair --tailscale"
+}
+
+install_t3() {
+  h=$(arch)
+  case $h in
+    x86_64) sha=$T3_SHA256_X86_64; suffix=x64 ;;
+    aarch64) sha=$T3_SHA256_AARCH64; suffix=arm64 ;;
+  esac
+  libs=$(libdirs)
+  [ -n "$libs" ] || die "SETUP_RUNTIME_LIBC/SETUP_RUNTIME_CC_LIB aren't set (need the nix library paths from /etc/agent/env; run this from a login shell)"
+  pkg_dir t3
+  tmp=$SHARE/.t3-download.$$
+  trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+  fetch_verified "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-${suffix}.tar.gz" "$sha" "$tmp"
+  extract_pkg "$tmp" "$SHARE/t3"
+  rm -f "$tmp"
+  trap - EXIT HUP INT TERM
+  printf '#!/bin/sh\nexec env LD_LIBRARY_PATH=%s "%s/t3" "$@"\n' "$libs" "$SHARE/t3" > "$BINDIR/t3" \
+    || die "can't write $BINDIR/t3"
+  chmod 755 "$BINDIR/t3"
+  "$BINDIR/t3" --version || die "t3 installed but won't run (check SETUP_RUNTIME_LIBC/SETUP_RUNTIME_CC_LIB)"
+  start_t3 "$libs"
+}
+
+ts_key() { # [ARG] — auth key: argument, stdin, the jump Config, or a prompt
+  if [ $# -ge 1 ] && [ -n "$1" ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  if [ ! -t 0 ]; then
+    head -1
+    return 0
+  fi
+  if [ -n "${YOLO_CONFIG_URL:-}" ] && [ -x /bin/yolo ]; then
+    if k=$(/bin/yolo cfg get --secret tailscale-authkey 2>/dev/null) && [ -n "$k" ]; then
+      printf '%s\n' "$k"
+      return 0
+    fi
+  fi
+  printf 'tailscale auth key (tskey-...): ' >&2
+  stty -echo 2>/dev/null
+  read -r k
+  stty echo 2>/dev/null
+  printf '\n' >&2
+  printf '%s\n' "$k"
+}
+
+ts_wait() { # SOCK — wait for the daemon to create its socket
+  i=0
+  until [ $i -ge 50 ]; do
+    [ -S "$1" ] && return 0
+    i=$((i + 1))
+    sleep 0.2
+  done
+  return 1
+}
+
+install_tailscale() { # [AUTHKEY]
+  h=$(arch)
+  case $h in
+    x86_64) sha=$TS_SHA256_AMD64; suffix=amd64 ;;
+    aarch64) sha=$TS_SHA256_ARM64; suffix=arm64 ;;
+  esac
+  pkg_dir tailscale
+  mkdir -p "$STATE/tailscale"
+  tmp=$SHARE/.ts-download.$$
+  trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+  fetch_verified "https://pkgs.tailscale.com/stable/tailscale_${TS_VERSION}_${suffix}.tgz" "$sha" "$tmp"
+  extract_pkg "$tmp" "$SHARE/tailscale"
+  rm -f "$tmp"
+  trap - EXIT HUP INT TERM
+  ln -sf "$SHARE/tailscale/tailscale" "$BINDIR/tailscale"
+  ln -sf "$SHARE/tailscale/tailscaled" "$BINDIR/tailscaled"
+  "$BINDIR/tailscale" version | head -1 || die "tailscale installed but won't run"
+
+  key=$(ts_key "${1:-}")
+  case $key in
+    tskey-*) ;;
+    *) die "that doesn't look like a tskey- auth key" ;;
+  esac
+  keyfile=$STATE/tailscale/authkey
+  rm -f "$keyfile"
+  (umask 077 && printf '%s\n' "$key" > "$keyfile") || die "can't write $keyfile"
+
+  if pgrep -f "$STATE/tailscale" >/dev/null 2>&1; then
+    echo "setup-runtime: tailscaled already running"
+  else
+    tun=--tun=userspace-networking
+    if [ "${SETUP_RUNTIME_TUN:-0}" = 1 ]; then
+      tun=
+      echo "setup-runtime: SETUP_RUNTIME_TUN=1; using TUN mode (needs CAP_NET_ADMIN)"
+    fi
+    nohup sh -c "while :; do '$BINDIR/tailscaled' --statedir='$STATE/tailscale' --socket='$TS_SOCK' $tun >>'$STATE/tailscale/tailscaled.log' 2>&1; sleep 2; done" >/dev/null 2>&1 &
+    ts_wait "$TS_SOCK" || die "tailscaled didn't come up; see $STATE/tailscale/tailscaled.log"
+  fi
+  hn=${SESSION_NAME:-$(hostname)}
+  "$BINDIR/tailscale" --socket="$TS_SOCK" up \
+    --authkey="file:$keyfile" --hostname="$hn" --accept-routes=false \
+    || die "tailscale up failed; see $STATE/tailscale/tailscaled.log"
+  rm -f "$keyfile"
+  "$BINDIR/tailscale" --socket="$TS_SOCK" status
+}
+
+case ${1:-} in
+  t3) install_t3 ;;
+  tailscale) install_tailscale "${2:-}" ;;
+  all) install_tailscale "${2:-}"; install_t3 ;;
+  *) echo "usage: setup-runtime t3|tailscale|all [AUTHKEY]" >&2; exit 2 ;;
+esac

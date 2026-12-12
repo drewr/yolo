@@ -115,6 +115,16 @@ yolo build claude --backend datum   # on the EC2 build box; updates image/images
 nix flake update dotfiles --flake image   # follow newer dotfiles, then build
 ```
 
+Every image also ships `setup-runtime`, which installs t3 and tailscale into
+the session's `$HOME/.local` on demand — nothing of them ships in the image.
+Run `ssh BOX setup-runtime all` (or `t3` / `tailscale` separately); t3's
+runtime is downloaded from its GitHub release and checksum-verified, and
+`t3 serve` starts supervised, exposed over the tailnet with `--tailscale-serve`.
+The tailscale auth key comes from the argument, stdin, or — on a jump box —
+`tailscale-authkey` in the box's Config
+(`yolo cfg put --secret tailscale-authkey < KEY`); `t3 pair --tailscale`
+prints the pairing details for your T3 Code client.
+
 ## Configuration
 
 Nothing about you is built in: your login name, Datum session, registry, AWS

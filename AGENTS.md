@@ -98,7 +98,7 @@ Before committing:
 - Run what you changed for real (`yolo new`/`attach`/`rm` on each backend you
   touched).
 - shellcheck the in-image scripts:
-  `nix run nixpkgs#shellcheck -- -x image/init.sh image/ws image/agent-providers image/nix-zsh-env`
+  `nix run nixpkgs#shellcheck -- -x image/init.sh image/ws image/agent-providers image/nix-zsh-env image/setup-runtime image/jump`
 
 Image changes must evaluate for both systems
 (`nix eval --raw ./image#packages.x86_64-linux.claude.drvPath`, and
