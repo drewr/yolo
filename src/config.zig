@@ -452,7 +452,7 @@ fn listFile(ctx: Ctx, dir: []const u8, kind: Kind) u8 {
 fn ensureKindDir(ctx: Ctx, sub: []const u8, kind: Kind) ?[]const u8 {
     if (util.dirExists(ctx, sub)) return null;
     util.createDirPath(ctx, sub) catch |e| return message(ctx, "cfg: can't create {s}: {t}", .{ sub, e });
-    std.Io.Dir.cwd().setFilePermissions(ctx.io, sub, .fromMode(kind.dirMode()), .{}) catch |e|
+    std.Io.Dir.cwd().setFilePermissions(ctx.io, sub, .fromMode(@intCast(kind.dirMode())), .{}) catch |e|
         return message(ctx, "cfg: can't set the mode of {s}: {t}", .{ sub, e });
     return null;
 }
@@ -480,7 +480,7 @@ fn writeAtomic(ctx: Ctx, sub: []const u8, target: []const u8, mode: u32, value: 
     var rnd: [8]u8 = undefined;
     try util.randomBytes(ctx, &rnd);
     const tmp = try std.fmt.allocPrint(ctx.arena, "{s}/~tmp-{x:0>16}", .{ sub, mem.readInt(u64, &rnd, .little) });
-    var f = try std.Io.Dir.cwd().createFile(ctx.io, tmp, .{ .exclusive = true, .permissions = .fromMode(mode) });
+    var f = try std.Io.Dir.cwd().createFile(ctx.io, tmp, .{ .exclusive = true, .permissions = .fromMode(@intCast(mode)) });
     var renamed = false;
     defer if (!renamed) util.removeFile(ctx, tmp);
     defer f.close(ctx.io);
