@@ -32,7 +32,7 @@
     # The yolo CLI, for the jump image, which launches sandboxes itself. Pinned
     # in flake.lock; bump it (`nix flake update yolo`) when the CLI changes.
     yolo = {
-      url = "github:drewr/yolo/feature-jump-box";
+      url = "github:drewr/yolo/main";
       # The yolo input's pinned zig-dev snapshot is deleted from ziglang.org
       # shortly after each master build; follow our zigutils instead so the
       # jump image builds with a living compiler.
@@ -46,7 +46,7 @@
     # it runs beside. Not a relative path: Lix can't fetch those. Follows our
     # nixpkgs so the images carry one glibc.
     broker = {
-      url = "github:drewr/yolo/feature-jump-box?dir=broker";
+      url = "github:drewr/yolo/main?dir=broker";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
