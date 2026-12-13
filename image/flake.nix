@@ -31,7 +31,17 @@
     dotfiles = { url = "github:drewr/yolo"; flake = false; };
     # The yolo CLI, for the jump image, which launches sandboxes itself. Pinned
     # in flake.lock; bump it (`nix flake update yolo`) when the CLI changes.
-    yolo.url = "github:drewr/yolo/feature-jump-box";
+    yolo = {
+      url = "github:drewr/yolo/feature-jump-box";
+      # The yolo input's pinned zig-dev snapshot is deleted from ziglang.org
+      # shortly after each master build; follow our zigutils instead so the
+      # jump image builds with a living compiler.
+      inputs.zigutils.follows = "zigutils";
+    };
+    # The compiler yolo is built with. Same repo as yolo's own zigutils input;
+    # kept here so image builds don't depend on the (dead) snapshot pinned
+    # transitively inside the yolo input.
+    zigutils.url = "github:drewr/zigutils";
     # The credential broker (yolo-broker, yolo-broker-proxy) and the tokenizer
     # it runs beside. Not a relative path: Lix can't fetch those. Follows our
     # nixpkgs so the images carry one glibc.
@@ -41,7 +51,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, llm-agents, dotfiles, yolo, broker }:
+  outputs = { self, nixpkgs, llm-agents, dotfiles, yolo, broker, zigutils }:
   let
     # x86_64-linux for Datum Compute and Intel hosts; aarch64-linux for the
     # podman backend on Apple Silicon (podman machine / Docker Desktop VMs).
