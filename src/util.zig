@@ -537,12 +537,20 @@ pub fn sleep(ctx: Ctx, ms: i64) void {
     std.Io.sleep(ctx.io, .fromMilliseconds(ms), .awake) catch {};
 }
 
+// std.posix.system is std.c on macOS and std.os.linux on Linux without libc.
+// Calling std.os.linux directly on macOS issues a Linux syscall number, which
+// the kernel answers with SIGSYS.
+
 pub fn uid() u32 {
-    return std.os.linux.getuid();
+    return std.posix.system.getuid();
 }
 
 pub fn gid() u32 {
-    return std.os.linux.getgid();
+    return std.posix.system.getgid();
+}
+
+pub fn ownPid() std.posix.pid_t {
+    return std.posix.system.getpid();
 }
 
 /// EXE from PATH (`findExecutable`), as a full path.
@@ -704,7 +712,7 @@ pub fn quietUntil(ctx: Ctx, argv: []const []const u8, seconds: i64) ?u8 {
         if (monoNow(ctx).compare(.gte, deadline)) {
             // SIGKILL the pid directly and reap it, so the poll above and
             // `Child.kill`'s state stay consistent.
-            _ = std.os.linux.kill(pid, std.os.linux.SIG.KILL);
+            std.posix.kill(pid, .KILL) catch {};
             _ = pollExited(pid);
             return null;
         }
@@ -716,13 +724,17 @@ const Waited = union(enum) { running, gone, code: u8 };
 
 /// waitpid(WNOHANG) without Child's bookkeeping: tells "still running" from
 /// "reaped, here is the code" from "already gone" (ECHILD).
-fn pollExited(pid: std.posix.pid_t) Waited {
+fn pollExited(child_pid: std.posix.pid_t) Waited {
+    const sys = std.posix.system;
     var status: u32 = 0;
-    const rc = std.os.linux.waitpid(pid, @ptrCast(&status), std.os.linux.W.NOHANG);
-    const signed: isize = @bitCast(rc);
+    // Linux's raw waitpid returns -errno in a usize; libc's returns -1.
+    const signed: isize = if (sys == std.os.linux)
+        @bitCast(sys.waitpid(child_pid, @ptrCast(&status), sys.W.NOHANG))
+    else
+        sys.waitpid(child_pid, @ptrCast(&status), sys.W.NOHANG);
     if (signed == 0) return .running;
     if (signed < 0) return .gone;
-    if (std.os.linux.W.IFEXITED(status)) return .{ .code = std.os.linux.W.EXITSTATUS(status) };
+    if (sys.W.IFEXITED(status)) return .{ .code = sys.W.EXITSTATUS(status) };
     return .{ .code = 1 };
 }
 

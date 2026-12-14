@@ -532,7 +532,7 @@ fn launchBox(ctx: Ctx, root: []const u8, b: Box, mrev: ?[]const u8) u8 {
 
     const user_data = userData(ctx.arena, b, source, rev) catch util.die("out of memory");
     const tmp = ctx.envNonEmpty("TMPDIR") orelse "/tmp";
-    const ud_path = util.join(ctx, &.{ tmp, std.fmt.allocPrint(ctx.arena, "yolo-user-data-{d}", .{std.os.linux.getpid()}) catch "yolo-user-data" });
+    const ud_path = util.join(ctx, &.{ tmp, std.fmt.allocPrint(ctx.arena, "yolo-user-data-{d}", .{util.ownPid()}) catch "yolo-user-data" });
     util.writeFileOrDie(ctx, ud_path, user_data);
     defer util.removeTree(ctx, ud_path);
 
