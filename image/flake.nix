@@ -90,8 +90,11 @@
         buildInputs = [ pkgs.stdenv.cc.cc.lib ];
         installPhase = "install -Dm755 rtk $out/bin/rtk";
       };
-      # datumctl, for the jump image: the upstream release binary (a static Go
-      # executable, so no patchelf). Not in nixpkgs.
+      # datumctl, for the Datum images and the jump image: the upstream release
+      # binary (a static Go executable, so no patchelf). Not in nixpkgs. In a
+      # Datum session it has no system keyring, so `datumctl login --no-browser`
+      # stores credentials in ~/.datumctl on the shared home: one login covers
+      # every Datum session.
       datumctlSrc = {
         x86_64-linux = {
           asset = "datumctl_Linux_x86_64.tar.gz";
@@ -184,7 +187,7 @@
       '';
       # The nix glibc and libstdc++/libgcc_s the t3 runtime links against.
       ccLib = pkgs.stdenv.cc.cc.lib;
-      base = [ rtk yoloBroker dumbpipe ]
+      base = [ rtk yoloBroker dumbpipe datumctl ]
         ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix dropbear juicefs rsync tmux ])
         ++ [ setupRuntime ];
       # The local podman backend never runs the datum-only tools (init only
