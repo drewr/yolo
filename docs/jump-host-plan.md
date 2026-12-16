@@ -83,7 +83,7 @@ Restart recovery comes first: steps 1 to 3 give a box, made by `yolo new` alone,
 ## Out of scope
 
 - **GCP, DigitalOcean and Cloudflare:** reference only. No implementation, and no spike.
-- **`env`** (`datum-cloud/env`), a datumctl plugin, built as a separate effort.
+- **`env`** (`datum-cloud/env`), a datumctl plugin, built as a separate effort. Baked into the Datum session images (base, v1.0.0) and the jump image (release binary, trusted at boot like the compute plugin), so `datumctl env` works on the box.
 - **Several devices logged in at once.** One client logs in, without forwarding its agent. ssh-agent-mux, its 16 forwarded-agent slots and the shared tmux session across devices leave the box (Phase 3). They can come back if multi-device use is needed.
 - **Keys with a passphrase.** `load` takes unencrypted keys only; an askpass relay is a follow-up.
 - **The broker's later steps:** HTTP/2, transparent interception, per-sandbox rate limits, CA name constraints (see `broker/README.md`).

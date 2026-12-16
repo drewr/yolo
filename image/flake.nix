@@ -238,7 +238,7 @@
         chmod 0555 $out/bin/jump
       '';
       # The jump image also runs the broker and its tokenizer (on 127.0.0.1:8080).
-      jumpTools = [ yolo.packages.${system}.yolo datumctl datumctl-compute jumpScript yoloBroker tokenizer ]
+      jumpTools = [ yolo.packages.${system}.yolo datumctl datumctl-compute datumctl-env jumpScript yoloBroker tokenizer ]
         ++ [ dumbpipe pkgs.pigeons ]
         ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils curl jq dropbear tmux ])
         ++ [ setupRuntime ];
