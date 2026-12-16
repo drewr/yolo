@@ -31,9 +31,13 @@ yolo rm work
   on `d1-standard-2` even though the VM has 4 GB, and exceeding the cap
   silently restarts the container.
 - **Images:** one per harness, pinned by digest in `image/images` (standard
-  `linux/amd64`). Rebuild with
+  `linux/amd64`); the pinned packages are public, so a fresh project pulls
+  them with no setup. Rebuild with
   `yolo build --backend datum HARNESS...` (the EC2 build box must be running);
-  it updates that file.
+  it updates that file. If the Workload's image can't be pulled without
+  credentials, `yolo new` stops before making anything and says so (set
+  `YOLO_DATUM_PULL_SECRET` for a private registry, or `YOLO_IMAGE_PULL_CHECK=0`
+  to skip the check).
 - **Needs locally:** `datumctl` (logged in), `ssh` with a working
   `SSH_AUTH_SOCK` (on this host: `export SSH_AUTH_SOCK=~/.ssh/ssh_auth_sock`),
   `ssh-keygen`, `openssl`, `jq`, `xxd`, `base32`, and `dumbpipe` (falls back to
@@ -169,6 +173,39 @@ the relay URL (`YOLO_RELAY`, default `use1-1.relay.n0.iroh.link`, the
 home relay us-central-1 instances have chosen in every run), so the client
 dials the relay directly. If an instance ever picks a different home relay,
 set `YOLO_RELAY` to match.
+
+## Private images
+
+The images pinned in `image/images` are public GHCR packages; nothing to set
+up. If you pin your own image with `YOLO_IMAGE`, or build your own with
+`YOLO_REGISTRY`, and the registry is private, the Workload needs
+`imagePullSecrets` or it never starts:
+
+```sh
+datumctl apply -f - <<'EOF'
+apiVersion: v1
+kind: Secret
+metadata: { name: ghcr-pull }
+type: kubernetes.io/dockerconfigjson
+stringData:
+  .dockerconfigjson: '{"auths":{"REGISTRY":{"auth":"BASE64(USER:PAT)"}}}'
+EOF
+```
+
+(`BASE64(USER:PAT)` is `printf '%s:%s' USER PAT | base64`; the PAT needs only
+package read scope. `yolo new` passes the name on as `imagePullSecrets`, and a
+jump box passes the same name to the sandboxes it launches.) Then set, in the
+environment or `~/.config/yolo/yolo.conf`:
+
+```sh
+YOLO_DATUM_PULL_SECRET=ghcr-pull
+```
+
+`yolo new` checks the image before making anything: without
+`YOLO_DATUM_PULL_SECRET`, an image that isn't anonymously pullable (or doesn't
+exist) is reported and the command stops. When the registry can't be reached
+or answers oddly, the check stands aside with a warning.
+`YOLO_IMAGE_PULL_CHECK=0` skips the check.
 
 ## Image contents (`image/flake.nix`)
 

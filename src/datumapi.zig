@@ -520,7 +520,7 @@ fn authBase(ctx: Ctx) []const u8 {
 /// Use the CA bundle that SSL_CERT_FILE (else NIX_SSL_CERT_FILE) names. std's
 /// client ignores those variables and always rescans the system's bundle. Once
 /// `now` is set the client keeps the bundle it was given instead of rescanning.
-fn configureCa(ctx: Ctx, client: *std.http.Client) void {
+pub fn configureCa(ctx: Ctx, client: *std.http.Client) void {
     const path = ctx.envNonEmpty("SSL_CERT_FILE") orelse ctx.envNonEmpty("NIX_SSL_CERT_FILE") orelse return;
     const now = util.realNow(ctx);
     var cb: std.crypto.Certificate.Bundle = .empty;

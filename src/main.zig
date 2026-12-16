@@ -27,6 +27,7 @@ const config = @import("config.zig");
 const jwt = @import("jwt.zig");
 const datumapi = @import("datumapi.zig");
 const brokerreg = @import("brokerreg.zig");
+const registry = @import("registry.zig");
 
 const Ctx = util.Ctx;
 
@@ -375,5 +376,6 @@ test {
     _ = jwt;
     _ = datumapi;
     _ = brokerreg;
+    _ = registry;
     _ = @import("compat_test.zig");
 }

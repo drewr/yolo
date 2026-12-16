@@ -16,6 +16,7 @@ const keys = @import("keys.zig");
 const session = @import("session.zig");
 const jumpbox = @import("jumpbox.zig");
 const brokerreg = @import("brokerreg.zig");
+const registry = @import("registry.zig");
 const Ctx = util.Ctx;
 const mem = std.mem;
 
@@ -282,6 +283,11 @@ pub fn datumNew(ctx: Ctx, d: Datum, name: []const u8, harness: []const u8, opts0
         );
         break :blk found;
     };
+
+    // The cluster pulls the image without credentials when there is no pull
+    // Secret; an image it can't pull never becomes a session. Checked before
+    // anything is made.
+    if (d.pull_secret == null) registry.preflight(ctx, image);
 
     // A jump box needs its project and organization, and none of its objects may
     // exist yet. All of that is checked before anything is made.

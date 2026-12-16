@@ -100,14 +100,20 @@ The same image and init run on both backends:
 ## Images
 
 `image/flake.nix` builds one rootfs per harness from Nix: the harness from
-llm-agents.nix plus a shared base. Only `claude` is pinned in `image/images`
-and rebuilt; the other harnesses' definitions stay in the flake but are not
-built or pinned. With `YOLO_DOTFILES` set to a flake
+llm-agents.nix plus a shared base. The pinned images in `image/images` are
+GHCR packages; `yolo new` refuses an image the cluster can't pull
+anonymously, so the pins are expected to be public — if yours aren't (or you
+want your own), see "Private images" in docs/datum.md
+(`YOLO_DATUM_PULL_SECRET`; `YOLO_IMAGE_PULL_CHECK=0` skips the check).
+Only `claude` is pinned in `image/images` and rebuilt; the other harnesses'
+definitions stay in the flake but are not built or pinned. With `YOLO_DOTFILES` set to a flake
 reference for your dotfiles (for example `github:OWNER/dotfiles`), the
 llm-agents and nixpkgs revisions follow them through the flake's `dotfiles`
 input (`yolo sync-pins`, run by every Datum build), and so does the zsh config
 in the images. Without it the images have no zsh config and the lock keeps its
-pins. `yolo build --backend datum` needs `YOLO_REGISTRY`.
+pins. The dotfiles are baked into the image; build public images only with a
+dotfiles repo you're willing to publish. `yolo build --backend datum` needs
+`YOLO_REGISTRY`.
 
 ```sh
 yolo build claude                         # podman: yolo/claude:local
@@ -172,6 +178,7 @@ Each `YOLO_NAME` also reads the older `AGENT_SANDBOX_NAME`. A name marked
 | `YOLO_DATUM_API` | `https://api.datum.net`; the Datum API that `yolo cfg` talks to |
 | `YOLO_DATUM_AUTH` | `https://auth.datum.net`; the auth server whose token endpoint exchanges a service account's JWT |
 | `YOLO_DATUM_PULL_SECRET` (was `YOLO_PULL_SECRET`) | none: no `imagePullSecrets`, so the images must be public |
+| `YOLO_IMAGE_PULL_CHECK` | `1`; `0` skips the image pullability preflight in `yolo new` |
 | `YOLO_LOCATION` | `us-east-1` |
 | `YOLO_NETWORK` | `default` |
 | `YOLO_INSTANCE_TYPE` | `datumcloud/d1-standard-2` |
