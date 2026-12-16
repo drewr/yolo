@@ -98,18 +98,18 @@
       datumctlSrc = {
         x86_64-linux = {
           asset = "datumctl_Linux_x86_64.tar.gz";
-          hash = "sha256-gUHR7pi8Cj8X6StYCG6CurI7jXkMPsUqaO8GG6mhmYI=";
+          hash = "sha256-0JDKNycGkwnS9ohhxx33duU/XsmesHkVHhGN0QJVJdg=";
         };
         aarch64-linux = {
           asset = "datumctl_Linux_arm64.tar.gz";
-          hash = "sha256-EmwpTsWxcQvEwZxorZxpwjx+cxRA2TNG4RWpSqjMxtE=";
+          hash = "sha256-33Ca2Phcji6LtAF3yAJgqrjM/QsoeB602b+NOR0lMsw=";
         };
       }.${system};
       datumctl = pkgs.stdenv.mkDerivation {
         pname = "datumctl";
-        version = "0.24.0";
+        version = "0.25.0";
         src = pkgs.fetchurl {
-          url = "https://github.com/datum-cloud/datumctl/releases/download/v0.24.0/${datumctlSrc.asset}";
+          url = "https://github.com/datum-cloud/datumctl/releases/download/v0.25.0/${datumctlSrc.asset}";
           inherit (datumctlSrc) hash;
         };
         sourceRoot = ".";
