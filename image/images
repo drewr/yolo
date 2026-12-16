@@ -5,4 +5,4 @@
 # yolo build claude --backend datum
 # (rewrites that harness's line).
 jump      ghcr.io/drewr/agent-jump@sha256:e53b39bf5885c4dd5cd428487ce2da5dff25529fa781a0677aceae7d10cb737a
-claude    ghcr.io/drewr/agent-claude@sha256:9d7ad708578359db57eeb52823b40f54685312fbb5a8fd14b642d20a18fa218b
+claude    ghcr.io/drewr/agent-claude@sha256:bf97b78d039f24219e607f4c73df89f713895500fa8a5242e46284c91d9d77c2

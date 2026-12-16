@@ -140,6 +140,30 @@
         sourceRoot = ".";
         installPhase = "install -Dm755 datumctl-compute $out/bin/datumctl-compute";
       };
+      # The env plugin for datumctl (`datumctl env`), for the Datum images: the
+      # same kind of static release binary. mkRootfs trusts it for every session
+      # through DATUMCTL_TRUSTED_PLUGINS in env.static, so it works without a
+      # `datumctl plugin trust env` that would have to be redone on each bump.
+      datumctlEnvSrc = {
+        x86_64-linux = {
+          asset = "datumctl-env_Linux_x86_64.tar.gz";
+          hash = "sha256-6K/aFrao/rb3G6PHeD7vpavDcNjK7SzAjdvI/olozmU=";
+        };
+        aarch64-linux = {
+          asset = "datumctl-env_Linux_arm64.tar.gz";
+          hash = "sha256-SqLTQvmzKCdm5rcjwudVJvy7F3S3cnCrQjE7fUcP4TI=";
+        };
+      }.${system};
+      datumctl-env = pkgs.stdenv.mkDerivation {
+        pname = "datumctl-env";
+        version = "1.0.0";
+        src = pkgs.fetchurl {
+          url = "https://github.com/datum-cloud/env/releases/download/v1.0.0/${datumctlEnvSrc.asset}";
+          inherit (datumctlEnvSrc) hash;
+        };
+        sourceRoot = ".";
+        installPhase = "install -Dm755 datumctl-env $out/bin/datumctl-env";
+      };
       agents = llm-agents.packages.${system};
       # The same harnesses the dotfiles install (d/.config/home-manager/flake.nix),
       # from the same pinned llm-agents rev; opencode2 is also exposed as opencode.
@@ -187,7 +211,7 @@
       '';
       # The nix glibc and libstdc++/libgcc_s the t3 runtime links against.
       ccLib = pkgs.stdenv.cc.cc.lib;
-      base = [ rtk yoloBroker dumbpipe datumctl ]
+      base = [ rtk yoloBroker dumbpipe datumctl datumctl-env ]
         ++ (with pkgs; [ bashInteractive zsh gitMinimal openssh iputils ripgrep curl jq nix dropbear juicefs rsync tmux ])
         ++ [ setupRuntime ];
       # The local podman backend never runs the datum-only tools (init only
@@ -319,6 +343,8 @@
         # the t3 wrapper puts them on LD_LIBRARY_PATH.
         echo 'export SETUP_RUNTIME_LIBC=${pkgs.glibc}' >> $R/etc/agent/env.static
         echo 'export SETUP_RUNTIME_CC_LIB=${ccLib}' >> $R/etc/agent/env.static
+        # The image's datumctl plugins are trusted by name (see datumctl-env).
+        echo 'export DATUMCTL_TRUSTED_PLUGINS=env' >> $R/etc/agent/env.static
         # The t3 runtime is a prebuilt ELF expecting the FHS loader.
         mkdir -p $R/lib64
         ln -sf ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 $R/lib64/ld-linux-x86-64.so.2
