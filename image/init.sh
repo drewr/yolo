@@ -83,9 +83,9 @@ if [ "$MODE" = local ] && [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
   sed -i "s/^$U:x:$old_uid:$old_uid:/$U:x:$HOST_UID:$HOST_GID:/" /etc/passwd
   sed -i "s/^$U:x:$old_uid:/$U:x:$HOST_GID:/" /etc/group
 fi
-# jump: plain bash. The dotfiles' zsh config re-picks SSH_AUTH_SOCK at every
-# shell start, which fights the persistent agent that owns it here.
-[ $JUMP = 1 ] && sed -i "/^$U:/s|:/bin/zsh\$|:/bin/bash|" /etc/passwd
+# jump uses zsh like everywhere else: the dotfiles' zsh prefers the inherited
+# SSH_AUTH_SOCK and an agent holding keys, and jump's persistent agent is
+# exactly that, so it doesn't fight it.
 UID_=$(/bin/id -u "$U")
 GID_=$(/bin/id -g "$U")
 as_user() { /bin/su "$U" -s /bin/sh -c "$1"; }
@@ -300,7 +300,7 @@ export YOLO_MODE="$MODE"
 # shellcheck disable=SC2016  # runs in the user's shell
 as_user '
   cd "$HOME" || exit 0
-  if [ -d /etc/agent/zsh ] && [ "$(cat /etc/agent/harness)" != jump ]; then
+  if [ -d /etc/agent/zsh ]; then
     for f in zshrc zshenv zprofile; do [ -e ".$f" ] || [ -L ".$f" ] || ln -s "/etc/agent/zsh/$f" ".$f"; done
     [ -e .zsh.d ] || [ -L .zsh.d ] || ln -s /etc/agent/zsh/zsh.d .zsh.d
   fi

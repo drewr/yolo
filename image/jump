@@ -183,6 +183,15 @@ setup() {
   agent persist.sock "persistent agent" restore_keys
   agent thismachine.sock "this machine's agent"
   echo "[jump] persistent agent on $RUN/persist.sock"
+  # The dotfiles' zsh probes $HOME/.ssh/ssh_auth_sock as a fallback agent, so
+  # point it at the persistent agent: a shell (or an agent reset) always lands
+  # on the same keys.
+  h=$(awk -F: -v u="$U" '$1 == u {print $6}' /etc/passwd)
+  if [ -n "$h" ] && [ -d "$h" ]; then
+    mkdir -p "$h/.ssh" && chmod 700 "$h/.ssh" \
+      && ln -sfn "$RUN/persist.sock" "$h/.ssh/ssh_auth_sock" \
+      && chown "$UID_:$GID_" "$h/.ssh" && chown -h "$UID_:$GID_" "$h/.ssh/ssh_auth_sock"
+  fi
   restore_connections &
   # Backgrounded: the open key and the store can wait out a network that is not up
   # yet, and init.sh does not start sshd until setup returns.
