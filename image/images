@@ -4,5 +4,5 @@
 # images are not built or pinned. Rebuild on the EC2 build box with:
 # yolo build claude --backend datum
 # (rewrites that harness's line).
-jump      ghcr.io/drewr/agent-jump@sha256:e53b39bf5885c4dd5cd428487ce2da5dff25529fa781a0677aceae7d10cb737a
 claude    ghcr.io/drewr/agent-claude@sha256:b5b7856ad0c9d078d04380c7c27c8e0ae23d9006542c0d8f624d655614ae5c55
+jump      ghcr.io/drewr/agent-jump@sha256:49c88ba6b2db3753a60149e129865faf68496158c468a8fcf403372b48d2aeb0
